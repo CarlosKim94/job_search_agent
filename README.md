@@ -39,6 +39,50 @@ health component is healthy, and HTTP 503 with `{"detail":"Service unavailable"}
 when that component reports an unhealthy state. The initial health component
 does not probe external services.
 
+## Local PostgreSQL
+
+The Compose file starts only PostgreSQL 18. From the repository root, create a
+local environment file, replace the empty password with a local development
+password, then start the database:
+
+```sh
+cp .env.example .env
+docker compose up -d db
+```
+
+Compose requires `POSTGRES_PASSWORD` to be set. `.env.example` contains no
+password; set one only in the ignored `.env` file. The database is available on
+`localhost` at `POSTGRES_PORT` (5432 by default). `POSTGRES_DB` and
+`POSTGRES_USER` default to `job_search_agent`.
+
+Stop and restart the database without removing its data:
+
+```sh
+docker compose stop db
+docker compose start db
+```
+
+The named `postgres_data` volume keeps data when the container stops or is
+recreated. `docker compose down` removes the container and network but preserves
+the volume. PostgreSQL 18 stores its versioned data directory under
+`/var/lib/postgresql`, so the Compose volume is mounted at that parent path.
+
+Back up and restore the current database with:
+
+```sh
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > db-backup.sql
+cat db-backup.sql | docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
+```
+
+Keep database backups private; `db-backup.sql` is ignored by Git. To permanently
+remove the local database and its saved data, run:
+
+```sh
+docker compose down -v
+```
+
+This deletes the named volume. Back up any data you need before running it.
+
 ## Frontend API configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` and set

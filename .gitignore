@@ -15,3 +15,9 @@ frontend/*.tsbuildinfo
 frontend/.env
 frontend/.env.*
 !frontend/.env.example
+
+# Local database configuration and backups
+/.env
+/.env.*
+!/.env.example
+/db-backup.sql
