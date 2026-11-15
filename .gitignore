@@ -2,6 +2,9 @@
 __pycache__/
 *.py[cod]
 .venv/
+backend/.env
+backend/.env.*
+!backend/.env.example
 
 # Node
 frontend/node_modules/

@@ -23,6 +23,22 @@ npm run build --prefix frontend
 
 To start the frontend development server, run `npm run dev --prefix frontend`.
 
+## Backend API
+
+From the repository root, create a local settings file once, then start the API:
+
+```sh
+cp backend/.env.example backend/.env
+uv run --project backend --env-file backend/.env python -m backend.app.main
+```
+
+The API listens at `http://127.0.0.1:8000` by default. `backend/.env.example`
+sets `API_HOST` and `API_PORT`; change the values in your ignored local copy as
+needed. The `GET /health` endpoint returns `{"status":"healthy"}` when the application
+health component is healthy, and HTTP 503 with `{"detail":"Service unavailable"}`
+when that component reports an unhealthy state. The initial health component
+does not probe external services.
+
 ## Frontend API configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` and set
