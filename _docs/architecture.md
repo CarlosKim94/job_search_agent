@@ -9,17 +9,31 @@
 
 ## Selected stack
 
-| Area | Choice | Role and rationale |
+| Area | Selected version | Role and rationale |
 |---|---|---|
-| Backend language and API | Python + FastAPI | Serves the frontend API and supports the Python-based job-source integrations and AI workflow. |
-| LLM components | LangChain | Provides model integrations and structured extraction and assessment components. |
-| Workflow orchestration | LangGraph | Coordinates discovery, analysis, matching, routing, and persistence as a stateful workflow. |
-| Frontend | React + TypeScript + Vite | Provides a separate, testable web dashboard and clear full-stack course evidence. Vite keeps the frontend build setup focused on a client-side app. |
-| Relational database | PostgreSQL | Stores job listings, search runs, candidate profile data, assessments, and user review decisions. |
-| Local orchestration | Docker Compose, kept minimal | Provides a repeatable local startup. Use only the services needed for the current milestone. |
-| CI/CD | GitHub Actions | Runs automated checks and supports the planned development and production deployment workflow. |
-| Telemetry | OpenTelemetry | Instruments application traces, metrics, and logs for later course observability evidence. |
+| Python runtime | **Python 3.13.x** (use the latest 3.13 patch; currently 3.13.18) | A mature supported line with broad dependency compatibility. Use `>=3.13,<3.14` consistently in local setup, containers, and CI rather than adopting the newest interpreter before all AI dependencies are verified. |
+| API framework | **FastAPI 0.163.x** (current release 0.163.0) | Serves the frontend API and supports Python-based job-source integrations. Keep below FastAPI 1.0 for now and lock the resolved patch version. |
+| LLM components | **LangChain 1.x** | Provides model integrations and structured extraction and assessment components. Use the v1 API and avoid mixing examples from the pre-1.0 API. |
+| Workflow orchestration | **LangGraph 1.x** | Coordinates discovery, analysis, matching, routing, and persistence as a stateful workflow. Keep on the compatible v1 line with LangChain and lock the resolved patch version. |
+| Frontend runtime | **Node.js 24.x LTS** | Runs the frontend development server, build, and tests. Node 24 is an LTS release and satisfies Vite's minimum Node requirement. |
+| Frontend framework | **React 19.3.x** | Provides the dashboard UI and broad ecosystem support for the selected client-side architecture. |
+| Frontend language | **TypeScript 5.9.x** | Supplies static checking for the React app. Use the stable 5.x line initially to reduce ecosystem churn while keeping compatibility with the React/Vite toolchain. |
+| Frontend build tool | **Vite 8.3.x** | Builds and serves the client-side app. Vite 8 requires Node 20.19+ or 22.12+, which Node 24 LTS satisfies. |
+| Relational database | **PostgreSQL 18.x** (currently 18.7) | Stores job listings, search runs, candidate profile data, assessments, and user review decisions. Use the current 18.x minor release and update patch releases regularly. |
+| Local orchestration | **Docker Compose v2 or v5 CLI**, Compose Specification | Provides repeatable local startup. Use the `docker compose` command and omit the obsolete top-level Compose `version` field. |
+| CI/CD | **GitHub Actions** | Runs automated checks and supports the planned development and production deployment workflow. Select supported action versions when the workflow is implemented and pin third-party actions to commit SHAs. |
+| Telemetry | **OpenTelemetry Python SDK/API, same release line** | Instruments application traces, metrics, and logs for later course observability evidence. Keep API and SDK versions aligned and lock exporter/instrumentation packages with them. |
 | Hosting | To be selected after the MVP | Choose a low-cost provider that supports the deployment, monitoring, and course demonstration needs. |
+
+### Version selection and compatibility
+
+Versions above are a **compatibility baseline checked on 2026-11-15**, not a permanent set of exact patch pins. Python 3.13 is intentionally selected instead of the newest Python line to give the LangChain/LangGraph and web stack time to establish broad wheel and dependency support. FastAPI's current release supports newer Python versions, while LangChain and LangGraph v1 require Python 3.10 or newer; Python 3.13 is within that intersection. [Python supported releases](https://www.python.org/downloads/), [FastAPI release notes](https://fastapi.tiangolo.com/release-notes/), [LangChain v1 release notes](https://www.langchain.com/blog/langchain-langgraph-1dot0), [OpenTelemetry Python version support](https://opentelemetry.io/docs/languages/python/).
+
+The frontend runtime is Node 24 LTS. Vite's documented minimum is Node 20.19+ or 22.12+, so Node 24 satisfies the build-tool requirement; React 19.3 is the current React major line. [Node.js release schedule](https://nodejs.org/en/about/previous-releases), [Vite getting started](https://vite.dev/guide/), [React versions](https://react.dev/versions).
+
+PostgreSQL 18 is the current supported major line, and 18.7 is the current patch release as of the review date. Use the PostgreSQL 18 image line locally and update to current 18.x security and bug-fix releases. Compose v2/v5 use the Compose Specification, so application services do not need to coordinate a Compose file version number. [PostgreSQL versioning policy](https://www.postgresql.org/support/versioning/), [Docker Compose history](https://docs.docker.com/compose/intro/history/).
+
+To prevent dependency drift from causing incompatibilities, commit the Python lock file and npm lock file, use the same Python and Node major/minor lines in local development, Docker, and CI, and update dependencies as a reviewed group. The first implementation task that adds dependencies should resolve and run the complete backend and frontend checks; update this baseline if any selected package has a documented incompatibility. Do not use floating `latest` tags for production images. The OpenTelemetry Python project supports Python 3.10 and later; its Python logs signal is still marked in development, so treat trace and metric coverage as the stable core and verify log instrumentation before relying on it for grading. [OpenTelemetry Python status and version support](https://opentelemetry.io/docs/languages/python/).
 
 ## Alternatives considered
 
