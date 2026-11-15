@@ -1,17 +1,69 @@
 # Agent Instructions
 
-## Commands
+## Project purpose
 
-- `uv sync --project backend` — install backend dependencies
-- `uv run --project backend python -m unittest discover -s backend/tests` — run backend tests
-- `npm ci --prefix frontend` — install frontend dependencies from the lockfile
-- `npm test --prefix frontend` — run frontend tests
-- `npm run build --prefix frontend` — build the frontend
+Build a personal job-search assistant that finds permitted job listings, extracts their requirements, compares them with a candidate profile, and presents evidence-based results for human review. Automatic applications and outreach are out of scope.
 
-## Rules
+## Selected stack
 
-- `_docs/tasks.md` is the build order and `_docs/architecture.md` is the design. Read the task and the part of the architecture it touches before building it
-- Configuration comes from the environment. A new setting means a new env var and a line in `.env.example`, never a hardcoded value or a checked-in secret.
-- Backend tests live in `backend/tests/`; frontend tests live alongside their source files in `frontend/src/`.
-- Add Python dependencies in `backend/pyproject.toml` and frontend dependencies in `frontend/package.json`. Ask before adding a dependency.
-- Commit regularly.
+- Backend: Python 3.13, FastAPI, LangChain, and LangGraph.
+- Frontend: React 19, TypeScript, and Vite.
+- Data: PostgreSQL 18.
+- Local orchestration: Docker Compose.
+- Planned CI and telemetry: GitHub Actions and OpenTelemetry.
+
+The versions are compatibility baselines. See the [architecture notes](_docs/outdated/architecture.md) for the detailed rationale and update them when a verified compatibility change is made.
+
+## Repository layout
+
+- `backend/` — Python API, application code, and backend tests in `backend/tests/`.
+- `frontend/` — React and TypeScript application; frontend tests live alongside source files in `frontend/src/`.
+- `_docs/` — current process and team instructions, including the [task template](_docs/task-template.md).
+- `_docs/team/` — role-specific instructions for the [PM](_docs/team/pm.md) and [Software Engineer](_docs/team/software-engineer.md).
+- `_docs/outdated/` — archived planning, task, and architecture documents; use current GitHub issue descriptions for active task acceptance criteria.
+
+## Task workflow
+
+- Work on one GitHub issue at a time. The [issue tracker](https://github.com/CarlosKim94/job_search_agent/issues) is the active task tracker and build order; choose the next open issue in that order.
+- The PM grooms the issue using the four sections in `_docs/task-template.md` before implementation.
+- Read the issue and relevant current documentation before changing files. Do not change the issue's acceptance criteria while implementing it.
+- If an acceptance criterion is wrong, impossible, or conflicts with another, comment on the issue and wait for it to be clarified.
+- Keep the issue open. Commit the work regularly and leave an issue comment describing the implementation and verification.
+- Follow the detailed [process instructions](_docs/process.md) and role guidance under `_docs/team/`.
+
+## Setup and verification
+
+Run these commands from the repository root:
+
+```bash
+uv sync --project backend
+uv run --project backend python -m unittest discover -s backend/tests
+npm ci --prefix frontend
+npm test --prefix frontend
+npm run build --prefix frontend
+```
+
+## Coding and dependency conventions
+
+- Keep configuration in environment variables. Document every new setting in `.env.example`; never hardcode deployment-specific values or check in secrets.
+- Keep backend tests in `backend/tests/` and frontend tests beside their source files in `frontend/src/`.
+- Add Python dependencies to `backend/pyproject.toml` and frontend dependencies to `frontend/package.json`. Ask the product owner before adding a dependency.
+- Keep deterministic rules in application code. Preserve explicit, inferred, and unknown provenance for job requirements; do not turn missing information into an assumed fact.
+- Preserve job-source attribution and original links, and follow the source's terms and rate limits. Do not scrape restricted sources.
+- Keep changes focused on the current issue and its named files and constraints.
+
+## Privacy and product safety
+
+- Treat CVs, candidate profiles, contact details, application history, credentials, and job-source data as sensitive.
+- Do not put CV contents, contact details, credentials, or full job descriptions in logs, prompts, test fixtures checked into the repository, or telemetry unless the issue explicitly requires the data and a privacy-safe handling method is documented.
+- Keep secrets out of source control and diagnostic output. Use synthetic data in tests.
+- Do not fabricate listings, source URLs, job requirements, or candidate qualifications. Make uncertainty visible.
+- Do not enable automatic applications, outreach, or other consequential external actions.
+
+## Roles and handoffs
+
+- **PM:** Grooms a task before implementation, makes acceptance criteria observable, considers edge cases, and links follow-up issues for moved scope. See [`_docs/team/pm.md`](_docs/team/pm.md).
+- **Software Engineer:** Implements one groomed task without changing its acceptance criteria, stays within its constraints, writes tests, commits regularly, leaves the issue open, and comments with the implementation summary. If criteria are wrong, impossible, or contradictory, comment on the issue. See [`_docs/team/software-engineer.md`](_docs/team/software-engineer.md).
+- **QA:** Independently checks every acceptance criterion and relevant edge case, runs the complete backend and frontend test suites and production build, and reports pass/fail evidence on the issue. QA reports gaps for correction and does not silently waive a failed criterion.
+
+The handoff is PM to Software Engineer with a groomed issue; Software Engineer to QA with the commit and verification summary; QA to PM with independent results. The PM checks scope and criteria coverage, then presents the reviewable result to the product owner. The issue remains open until the project owner handles its status.
