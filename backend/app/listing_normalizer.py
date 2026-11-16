@@ -51,9 +51,8 @@ def _identity_key(
     if source_listing_id is not None:
         if not isinstance(source_listing_id, str):
             raise TypeError("source_listing_id must be a string or None")
-        stable_id = source_listing_id.strip()
-        if stable_id:
-            return ("source_id", source, stable_id)
+        if source_listing_id.strip():
+            return ("source_id", source, source_listing_id)
 
     original_url = listing.get("original_url")
     canonical_url = _canonical_url(original_url)

@@ -47,6 +47,19 @@ class ListingNormalizerTest(unittest.TestCase):
         self.assertEqual(result[0]["first_seen_at"], "2026-01-01T12:00:00+01:00")
         self.assertEqual(result[0]["last_seen_at"], "2026-01-03T12:00:00+01:00")
 
+    def test_stable_ids_with_surrounding_whitespace_remain_distinct(self):
+        exact = listing(source_listing_id="job-1")
+        padded = listing(
+            source_listing_id=" job-1 ",
+            original_url="https://jobs.example/jobs/other",
+        )
+
+        result = normalize_and_deduplicate_listings([exact, padded])
+
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0]["source_listing_id"], "job-1")
+        self.assertEqual(result[1]["source_listing_id"], " job-1 ")
+
     def test_url_key_normalizes_host_port_tracking_fragment_query_and_slash(self):
         first = listing(
             source_listing_id=None,
