@@ -105,6 +105,10 @@ uv run --project backend --env-file .env python -m unittest backend.tests.test_p
 
 The test checks the database name before migration or data changes, runs Alembic upgrade, and deletes only the profile row before and after its checks. It never drops a database.
 
+## Job-description analysis
+
+The backend `JobAnalysisService` extracts requirements into the validated schema described in [`_docs/job-requirements-schema.md`](_docs/job-requirements-schema.md). Set `OPENAI_API_KEY` and `OPENAI_MODEL` in `backend/.env`; the example file leaves the key blank and the model unset. The service does not include candidate profile fields in its prompt. It limits input to 20,000 characters, each model request to 30 seconds and 2,048 output tokens, and the analysis to at most two total calls. See [`backend/docs/job-analysis.md`](backend/docs/job-analysis.md) for evidence validation and safe failure behavior. Tests use a fake model and do not require API credentials.
+
 ## Frontend API configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` and set
