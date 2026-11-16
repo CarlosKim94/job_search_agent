@@ -259,6 +259,41 @@ class CandidateMatchServiceTest(unittest.TestCase):
         with self.assertRaises(CandidateMatchError):
             service.assess(profile(), requirements(job_skill()))
 
+    def test_text_only_or_reference_only_job_evidence_matches_combined_input(self):
+        combined_evidence = {
+            "text": "Python is required.",
+            "source_reference": "posting#skills",
+        }
+        job = requirements(
+            {
+                "category": "skill",
+                "value": "Python",
+                "provenance": "explicit",
+                "evidence": [combined_evidence],
+            }
+        )
+
+        for job_evidence in (
+            [{"text": "Python is required."}],
+            [{"source_reference": "posting#skills"}],
+        ):
+            with self.subTest(job_evidence=job_evidence):
+                output = criterion_result(
+                    supporting=[{"field": "skills", "value": "Python"}],
+                    job_evidence=job_evidence,
+                )
+                service, _model = self.service([model_result(output)])
+                assessment = service.assess(profile(), job)
+                self.assertEqual(assessment.outcome, MatchOutcome.match)
+
+        unrelated = criterion_result(
+            supporting=[{"field": "skills", "value": "Python"}],
+            job_evidence=[{"text": "Rust is required."}],
+        )
+        service, _model = self.service([model_result(unrelated)])
+        with self.assertRaises(CandidateMatchError):
+            service.assess(profile(), job)
+
     def test_unsupported_index_provenance_or_status_is_rejected(self):
         for result in (
             criterion_result(index=99),

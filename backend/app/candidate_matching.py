@@ -318,17 +318,23 @@ class CandidateMatchService:
                 if criterion.category.value == "experience" and candidate_evidence.field != "experience_years":
                     raise ValueError("experience evidence must come from profile.experience_years")
 
-            allowed_job_evidence = {
-                (item.text, item.source_reference) for item in criterion.evidence
+            allowed_job_texts = {
+                item.text for item in criterion.evidence if item.text is not None
+            }
+            allowed_job_references = {
+                item.source_reference
+                for item in criterion.evidence
+                if item.source_reference is not None
             }
             for evidence in assessment.job_evidence:
-                normalized = (
-                    evidence.text.strip() if evidence.text is not None else None,
-                    evidence.source_reference.strip()
-                    if evidence.source_reference is not None
-                    else None,
+                text_matches = (
+                    evidence.text is not None and evidence.text.strip() in allowed_job_texts
                 )
-                if normalized not in allowed_job_evidence:
+                reference_matches = (
+                    evidence.source_reference is not None
+                    and evidence.source_reference.strip() in allowed_job_references
+                )
+                if not (text_matches or reference_matches):
                     raise ValueError("job evidence does not match the supplied criterion")
             if assessment.status is not CriterionStatus.unknown and not assessment.job_evidence:
                 raise ValueError("known assessment requires supporting job evidence")
