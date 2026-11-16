@@ -539,7 +539,9 @@ def _requirement_values(result: ListingWorkflowResult) -> list[dict[str, str | N
     values = []
     description = result.listing.get("job_description")
     for criterion in result.requirements.criteria:
-        if isinstance(description, str) and _contains_exact_text(criterion.value, description):
+        if isinstance(description, str) and _contains_description_text(
+            criterion.value, description
+        ):
             raise ValueError("Requirement value duplicates the full job description")
         requirement_text = json.dumps(
             criterion.value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
@@ -556,18 +558,19 @@ def _requirement_values(result: ListingWorkflowResult) -> list[dict[str, str | N
     return values
 
 
-def _contains_exact_text(value: JsonValue | None, text: str) -> bool:
-    normalized_text = " ".join(text.split()).casefold()
-    if not normalized_text:
+def _contains_description_text(value: JsonValue | None, description: str) -> bool:
+    normalized_description = " ".join(description.split()).casefold()
+    if not normalized_description:
         return False
     if isinstance(value, str):
-        return " ".join(value.split()).casefold() == normalized_text
+        normalized_value = " ".join(value.split()).casefold()
+        return normalized_description in normalized_value
     if isinstance(value, list):
-        return any(_contains_exact_text(item, text) for item in value)
+        return any(_contains_description_text(item, description) for item in value)
     if isinstance(value, dict):
         return any(
-            " ".join(key.split()).casefold() == normalized_text
-            or _contains_exact_text(item, text)
+            normalized_description in " ".join(key.split()).casefold()
+            or _contains_description_text(item, description)
             for key, item in value.items()
         )
     return False

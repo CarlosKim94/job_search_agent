@@ -149,6 +149,29 @@ class SearchRunRepositoryContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "safe persistence limit"):
             repository.save_result(uuid4(), unsafe)
 
+    def test_embedded_description_is_rejected_in_scalar_and_nested_requirement_values(self):
+        description = "Short role description: maintain internal APIs."
+        repository = PostgresSearchRunRepository(engine=None)
+        scalar = result(requirement=f"Role posting: {description}")
+        scalar.listing["job_description"] = description
+        with self.assertRaisesRegex(ValueError, "full job description"):
+            repository.save_result(uuid4(), scalar)
+
+        nested = result()
+        nested.listing["job_description"] = description
+        criterion = nested.requirements.criteria[0]
+        nested.requirements = nested.requirements.model_copy(
+            update={
+                "criteria": [
+                    criterion.model_copy(
+                        update={"value": {"notes": [f"Role posting: {description}"]}}
+                    )
+                ]
+            }
+        )
+        with self.assertRaisesRegex(ValueError, "full job description"):
+            repository.save_result(uuid4(), nested)
+
     def test_run_scoped_adapter_passes_its_run_identifier_to_repository(self):
         class RecordingRepository:
             def __init__(self):

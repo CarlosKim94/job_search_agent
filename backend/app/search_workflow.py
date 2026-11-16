@@ -330,19 +330,20 @@ def _public_listing(record: Mapping[str, Any]) -> dict[str, Any]:
 def _requirements_include_description(
     requirements: JobRequirements, job_description: str
 ) -> bool:
-    """Prevent a model from labeling the entire source description as a value."""
+    """Prevent any full-description text from entering a criterion value."""
     normalized_description = " ".join(job_description.split()).casefold()
     if not normalized_description:
         return False
 
     def contains(value: Any) -> bool:
         if isinstance(value, str):
-            return " ".join(value.split()).casefold() == normalized_description
+            return normalized_description in " ".join(value.split()).casefold()
         if isinstance(value, list):
             return any(contains(item) for item in value)
         if isinstance(value, dict):
             return any(
-                " ".join(key.split()).casefold() == normalized_description or contains(item)
+                normalized_description in " ".join(key.split()).casefold()
+                or contains(item)
                 for key, item in value.items()
             )
         return False
