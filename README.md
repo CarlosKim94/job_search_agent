@@ -83,6 +83,18 @@ docker compose down -v
 
 This deletes the named volume. Back up any data you need before running it.
 
+## Database schema migrations
+
+The initial PostgreSQL schema is documented in [`_docs/database-schema.md`](_docs/database-schema.md) and managed with Alembic revisions under `backend/migrations/`. The migration command reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` from the root `.env` file. Create that file from `.env.example` and set a local password before applying a migration.
+
+Apply all pending revisions with:
+
+```sh
+uv run --project backend --env-file .env alembic -c backend/alembic.ini upgrade head
+```
+
+The command can be run again safely; Alembic records the current revision in `alembic_version` and does not recreate already-applied tables. For a first application or a migration test, use an empty disposable PostgreSQL 18 database. The migration does not create extensions or store candidate profiles, application submissions, or outreach data.
+
 ## Frontend API configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` and set

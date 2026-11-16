@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Backend for the Personal AI Job Search Agent."
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "fastapi>=0.163.1",
+    "psycopg[binary]>=3.3.9",
+    "sqlalchemy>=2.1.8",
     "uvicorn>=0.54.0",
 ]
 
