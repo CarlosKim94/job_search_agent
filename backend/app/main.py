@@ -1,14 +1,24 @@
 import os
+import json
+import math
 from typing import Protocol
 from functools import lru_cache
+from uuid import uuid4
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
 from backend.app.health import HealthService
 from backend.app.profile_models import Profile
 from backend.app.profile_store import PostgresProfileStore
+from backend.app.search_workflow import (
+    ListingWorkflowResult,
+    RunStatus,
+    SearchWorkflowResult,
+    run_search_workflow,
+)
 
 app = FastAPI(title="Personal AI Job Search Agent API")
 
@@ -20,7 +30,15 @@ class ProfileStore(Protocol):
 
 @lru_cache(maxsize=1)
 def get_profile_store() -> ProfileStore:
-    return PostgresProfileStore.from_environment()
+    try:
+        return PostgresProfileStore.from_environment()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Profile storage unavailable") from error
+
+
+def get_search_workflow():
+    """Return the configured workflow, or None until its adapters are configured."""
+    return None
 
 
 def get_health_service() -> HealthService:
@@ -45,6 +63,129 @@ def get_profile(store: ProfileStore = Depends(get_profile_store)) -> Profile:
 @app.put("/profile", response_model=Profile)
 def put_profile(profile: Profile, store: ProfileStore = Depends(get_profile_store)) -> Profile:
     return store.put(profile)
+
+
+class SearchRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: dict[str, JsonValue] = Field(min_length=1)
+
+
+class SearchRunResponse(BaseModel):
+    run_id: str
+    status: RunStatus
+    results: list[ListingWorkflowResult]
+    failure_reason: str | None = None
+
+
+MAX_SEARCH_REQUEST_BYTES = 64 * 1024
+
+
+def _parse_json_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        raise ValueError("JSON number is outside the supported range")
+    return parsed
+
+
+def _reject_json_constant(_value: str) -> None:
+    raise ValueError("Non-standard JSON constant")
+
+
+async def _read_search_request_body(request: Request) -> bytes:
+    """Read at most one byte beyond the request limit."""
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_SEARCH_REQUEST_BYTES:
+                raise HTTPException(status_code=413, detail="Search request body exceeds 64 KiB")
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Invalid search request") from None
+
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_SEARCH_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Search request body exceeds 64 KiB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _safe_workflow_result(result: SearchWorkflowResult) -> SearchWorkflowResult:
+    """Remove transient source and description fields from returned listings."""
+    safe_results = []
+    for item in result.results:
+        safe_listing = {
+            key: value
+            for key, value in item.listing.items()
+            if key not in {"job_description", "source_reference"}
+        }
+        safe_results.append(item.model_copy(update={"listing": safe_listing}))
+    return result.model_copy(update={"results": safe_results})
+
+
+@app.post("/search-runs", response_model=SearchRunResponse)
+async def create_search_run(
+    request: Request,
+    store: ProfileStore = Depends(get_profile_store),
+    workflow=Depends(get_search_workflow),
+) -> SearchRunResponse | JSONResponse:
+    body = await _read_search_request_body(request)
+    try:
+        raw_payload = json.loads(
+            body,
+            parse_float=_parse_json_float,
+            parse_constant=_reject_json_constant,
+        )
+        payload = SearchRunRequest.model_validate(raw_payload)
+    except (ValueError, UnicodeDecodeError, ValidationError):
+        raise HTTPException(status_code=422, detail="Invalid search request") from None
+
+    if workflow is None:
+        raise HTTPException(status_code=503, detail="Search workflow unavailable")
+
+    try:
+        profile = store.get()
+    except Exception:
+        raise HTTPException(status_code=503, detail="Profile storage unavailable") from None
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Profile has not been saved")
+
+    run_id = str(uuid4())
+    try:
+        result = run_search_workflow(workflow, payload.query, profile)
+    except Exception:
+        # Workflow exception details can contain model prompts or source payloads.
+        return _failed_search_response(run_id, "workflow_failed", [])
+
+    result = _safe_workflow_result(result)
+    if result.status is RunStatus.failed:
+        return _failed_search_response(
+            run_id,
+            result.failure_reason.value if result.failure_reason else "workflow_failed",
+            result.results,
+        )
+    if result.status is not RunStatus.completed:
+        return _failed_search_response(run_id, "workflow_nonterminal", result.results)
+    return SearchRunResponse(
+        run_id=run_id,
+        status=RunStatus.completed,
+        results=result.results,
+        failure_reason=None,
+    )
+
+
+def _failed_search_response(
+    run_id: str, failure_reason: str, results: list[ListingWorkflowResult]
+) -> JSONResponse:
+    payload = SearchRunResponse(
+        run_id=run_id,
+        status=RunStatus.failed,
+        results=results,
+        failure_reason=failure_reason,
+    )
+    return JSONResponse(status_code=502, content=payload.model_dump(mode="json"))
 
 
 def main() -> None:

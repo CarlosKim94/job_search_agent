@@ -1,0 +1,168 @@
+import unittest
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+
+from backend.app.main import app, get_profile_store, get_search_workflow
+from backend.app.profile_models import Profile
+from backend.app.search_workflow import (
+    ListingStatus,
+    ListingWorkflowResult,
+    RunStatus,
+    SearchWorkflowResult,
+    WorkflowFailureReason,
+)
+from backend.app.eligibility import EligibilityAssessment, EligibilityOutcome
+from backend.app.job_requirements import JobRequirements
+
+
+PROFILE = Profile.model_validate(
+    {
+        "skills": ["Python"],
+        "experience_years": 5,
+        "languages": [],
+        "preferred_locations": [],
+        "work_arrangement": "any",
+    }
+)
+
+
+def listing_result():
+    return ListingWorkflowResult(
+        listing={
+            "source": "Synthetic",
+            "source_listing_id": "role-1",
+            "title": "Engineer",
+            "job_description": "PRIVATE FULL DESCRIPTION",
+            "source_reference": "PRIVATE SOURCE REFERENCE",
+        },
+        status=ListingStatus.suitable,
+        requirements=JobRequirements(criteria=[]),
+        eligibility=EligibilityAssessment(outcome=EligibilityOutcome.suitable, reasons=[], criteria=[]),
+    )
+
+
+class MemoryProfileStore:
+    def __init__(self, profile=PROFILE):
+        self.profile = profile
+        self.get_calls = 0
+
+    def get(self):
+        self.get_calls += 1
+        return self.profile
+
+
+class ControlledWorkflow:
+    def __init__(self, result=None, error=None):
+        self.result = result or SearchWorkflowResult(status=RunStatus.completed, results=[])
+        self.error = error
+        self.calls = []
+
+    def invoke(self, state):
+        self.calls.append(state)
+        if self.error is not None:
+            raise self.error
+        return {"result": self.result}
+
+
+class SearchRunsApiTest(unittest.TestCase):
+    def setUp(self):
+        self.store = MemoryProfileStore()
+        self.workflow = ControlledWorkflow()
+        app.dependency_overrides[get_profile_store] = lambda: self.store
+        app.dependency_overrides[get_search_workflow] = lambda: self.workflow
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+
+    def test_success_passes_query_and_profile_once_and_returns_run_id(self):
+        query = {"keywords": ["Python", {"include": True}], "region": "NL"}
+        response = self.client.post("/search-runs", json={"query": query})
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        UUID(body["run_id"])
+        self.assertEqual(body["status"], "completed")
+        self.assertEqual(body["results"], [])
+        self.assertEqual(body["failure_reason"], None)
+        self.assertEqual(len(self.workflow.calls), 1)
+        self.assertEqual(self.workflow.calls[0], {"query": query, "profile": PROFILE})
+        self.assertEqual(self.store.get_calls, 1)
+
+    def test_completed_result_preserves_listing_status_and_strips_transient_fields(self):
+        self.workflow.result = SearchWorkflowResult(status=RunStatus.completed, results=[listing_result()])
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 200)
+        item = response.json()["results"][0]
+        self.assertEqual(item["status"], "suitable")
+        self.assertEqual(item["listing"]["title"], "Engineer")
+        self.assertNotIn("job_description", item["listing"])
+        self.assertNotIn("source_reference", item["listing"])
+        self.assertNotIn("PRIVATE FULL DESCRIPTION", response.text)
+        self.assertNotIn("PRIVATE SOURCE REFERENCE", response.text)
+
+    def test_terminal_failure_returns_safe_workflow_failure_reason(self):
+        self.workflow.result = SearchWorkflowResult(
+            status=RunStatus.failed,
+            results=[],
+            failure_reason=WorkflowFailureReason.analysis_failed,
+        )
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["status"], "failed")
+        self.assertEqual(response.json()["failure_reason"], "analysis_failed")
+
+    def test_workflow_exception_is_returned_as_fixed_safe_failure(self):
+        self.workflow.error = RuntimeError("secret prompt and credential")
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.json()["failure_reason"], "workflow_failed")
+        self.assertNotIn("secret prompt", response.text)
+        self.assertNotIn("credential", response.text)
+
+    def test_invalid_requests_return_422_without_invoking_workflow(self):
+        invalid = [
+            (b'{"query":', "application/json"),
+            (b'{}', "application/json"),
+            (b'{"query":{}}', "application/json"),
+            (b'{"query":{"bad":NaN}}', "application/json"),
+            (b'{"query":{"bad":1e9999}}', "application/json"),
+            (b'{"query":[],"extra":true}', "application/json"),
+        ]
+        for body, content_type in invalid:
+            with self.subTest(body=body):
+                response = self.client.post("/search-runs", content=body, headers={"content-type": content_type})
+                self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.workflow.calls, [])
+        self.assertEqual(self.store.get_calls, 0)
+
+    def test_oversized_body_returns_413_without_invoking_workflow(self):
+        body = b'{"query":{"payload":"' + b"x" * (64 * 1024) + b'"}}'
+        response = self.client.post("/search-runs", content=body, headers={"content-type": "application/json"})
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(self.workflow.calls, [])
+        self.assertEqual(self.store.get_calls, 0)
+
+    def test_missing_profile_returns_404_without_invoking_workflow(self):
+        self.store.profile = None
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.workflow.calls, [])
+
+    def test_unavailable_workflow_returns_safe_503_without_loading_profile(self):
+        app.dependency_overrides[get_search_workflow] = lambda: None
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "Search workflow unavailable"})
+        self.assertEqual(self.store.get_calls, 0)
+        self.assertEqual(self.workflow.calls, [])
+
+    def test_each_request_gets_a_distinct_run_id(self):
+        first = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}}).json()
+        second = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}}).json()
+        self.assertNotEqual(first["run_id"], second["run_id"])
+        self.assertEqual(len(self.workflow.calls), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
