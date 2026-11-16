@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App, filterSearchResults, LATEST_RUN_STORAGE_KEY, restoreLatestSearch, ReviewActionButtons, SearchResults, SearchRunState, submitReviewAction, submitSearch, type SearchSubmissionState, type ReviewSubmissionState } from "./App";
+import { App, filterSearchResults, FilteredResults, LATEST_RUN_STORAGE_KEY, restoreLatestSearch, ResultFilterControls, ReviewActionButtons, SearchResults, SearchRunState, submitReviewAction, submitSearch, type SearchSubmissionState, type ReviewSubmissionState } from "./App";
 import type { ReviewAction, SearchRunResponse } from "./searchApi";
 
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -168,6 +169,39 @@ describe("App", () => {
     expect(filterSearchResults(results, "all", "amsterdam north")).toHaveLength(2);
     expect(filterSearchResults(results, "unknown", "all")).toHaveLength(0);
     expect(filterSearchResults(results, "all", "all")).toHaveLength(4);
+  });
+
+  it("renders filter controls, selects a combination to show filtered-empty, then clears to restore results", () => {
+    const results: SearchRunResponse["results"] = [
+      { listing: { title: "Match listing", location: "Amsterdam" }, status: "suitable", matching: { outcome: "match" } },
+      { listing: { title: "Partial listing", location: "Rotterdam" }, status: "suitable", matching: { outcome: "partial_match" } },
+    ];
+    let outcome = "all";
+    let location = "all";
+    const makeControls = () => ResultFilterControls({
+      outcome, location, locations: [["amsterdam", "Amsterdam"], ["rotterdam", "Rotterdam"]],
+      onOutcomeChange: (value) => { outcome = value; },
+      onLocationChange: (value) => { location = value; },
+      onClear: () => { outcome = "all"; location = "all"; },
+    });
+    const initialTree = makeControls();
+    const initialMarkup = renderToStaticMarkup(initialTree);
+    expect(initialMarkup).toContain('aria-label="Result filters"');
+    const controls = initialTree.props.children as ReactElement[];
+    const selects = controls.filter((element) => element.type === "select") as ReactElement<{ onChange: (event: { target: { value: string } }) => void }>[];
+    selects[0].props.onChange({ target: { value: "no_match" } });
+    selects[1].props.onChange({ target: { value: "amsterdam" } });
+    expect(filterSearchResults(results, outcome, location)).toEqual([]);
+    const empty = renderToStaticMarkup(<FilteredResults total={results.length} visible={0}><ol /></FilteredResults>);
+    expect(empty).toContain("No results match the selected filters.");
+    const filteredControls = makeControls();
+    expect(renderToStaticMarkup(filteredControls)).toContain("Clear filters");
+    const filteredChildren = filteredControls.props.children as ReactElement[];
+    const clearButton = filteredChildren.find((element) => element.type === "button") as ReactElement<{ onClick: () => void }>;
+    clearButton.props.onClick();
+    const restored = filterSearchResults(results, outcome, location);
+    expect(restored).toHaveLength(2);
+    expect(renderToStaticMarkup(<FilteredResults total={results.length} visible={restored.length}><ol><li>Match listing</li><li>Partial listing</li></ol></FilteredResults>)).toContain("Partial listing");
   });
 
   it("restores the UUID-only session run with current review status and clears invalid identifiers", async () => {

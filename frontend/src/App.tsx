@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { getSearchRun, isPublicRunId, postSearchRun, putReviewDecision, type ReviewAction, type ReviewStatus, type SearchRunResponse } from "./searchApi";
 
 export const LATEST_RUN_STORAGE_KEY = "job-search-agent-latest-run";
@@ -74,6 +74,42 @@ export function ReviewActionButtons({ pending, disabled = false, onAction }: { p
   </div>;
 }
 
+export function ResultFilterControls({
+  outcome,
+  location,
+  locations,
+  onOutcomeChange,
+  onLocationChange,
+  onClear,
+}: {
+  outcome: string;
+  location: string;
+  locations: [string, string][];
+  onOutcomeChange: (value: string) => void;
+  onLocationChange: (value: string) => void;
+  onClear: () => void;
+}) {
+  const hasFilters = outcome !== "all" || location !== "all";
+  return <section aria-label="Result filters">
+    <label htmlFor="outcome-filter">Outcome</label>
+    <select id="outcome-filter" value={outcome} onChange={(event) => onOutcomeChange(event.target.value)}>
+      <option value="all">All</option><option value="match">Match</option><option value="partial_match">Partial match</option><option value="no_match">No match</option><option value="unknown">Unknown</option><option value="not_assessed">Not assessed</option>
+    </select>
+    <label htmlFor="location-filter">Location</label>
+    <select id="location-filter" value={location} onChange={(event) => onLocationChange(event.target.value)}>
+      <option value="all">All</option>
+      {locations.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    </select>
+    {hasFilters && <button type="button" onClick={onClear}>Clear filters</button>}
+  </section>;
+}
+
+export function FilteredResults({ total, visible, children }: { total: number; visible: number; children: ReactNode }) {
+  if (total === 0) return <p>No results found for this search.</p>;
+  if (visible === 0) return <p role="status">No results match the selected filters.</p>;
+  return <>{children}</>;
+}
+
 function safeHttpUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
@@ -103,7 +139,6 @@ export function SearchResults({ response, apiBaseUrl = "" }: { response: SearchR
     if (!locations.has(value)) locations.set(value, location || "Location unavailable");
   }
   const filtered = filterSearchResults(response.results, outcomeFilter, locationFilter);
-  const hasFilters = outcomeFilter !== "all" || locationFilter !== "all";
   const onReview = async (source: string, sourceListingId: string, status: ReviewAction, key: string) => {
     if (!apiBaseUrl || pending[key]) return;
     await submitReviewAction({
@@ -116,20 +151,9 @@ export function SearchResults({ response, apiBaseUrl = "" }: { response: SearchR
   if (!response.results.length) return <p>No results found for this search.</p>;
   return (
     <>
-      <section aria-label="Result filters">
-        <label htmlFor="outcome-filter">Outcome</label>
-        <select id="outcome-filter" value={outcomeFilter} onChange={(event) => setOutcomeFilter(event.target.value)}>
-          <option value="all">All</option>
-          <option value="match">Match</option><option value="partial_match">Partial match</option><option value="no_match">No match</option><option value="unknown">Unknown</option><option value="not_assessed">Not assessed</option>
-        </select>
-        <label htmlFor="location-filter">Location</label>
-        <select id="location-filter" value={locationFilter} onChange={(event) => setLocationFilter(event.target.value)}>
-          <option value="all">All</option>
-          {[...locations].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        {hasFilters && <button type="button" onClick={() => { setOutcomeFilter("all"); setLocationFilter("all"); }}>Clear filters</button>}
-      </section>
-      {filtered.length === 0 ? <p role="status">No results match the selected filters.</p> : <ol aria-label="Search results">
+      <ResultFilterControls outcome={outcomeFilter} location={locationFilter} locations={[...locations]} onOutcomeChange={setOutcomeFilter} onLocationChange={setLocationFilter} onClear={() => { setOutcomeFilter("all"); setLocationFilter("all"); }} />
+      <FilteredResults total={response.results.length} visible={filtered.length}>
+      <ol aria-label="Search results">
       {filtered.map((result, index) => {
         const listing = result.listing ?? {};
         const title = text(listing.title) ?? "Untitled listing";
@@ -177,7 +201,8 @@ export function SearchResults({ response, apiBaseUrl = "" }: { response: SearchR
           </li>
         );
       })}
-    </ol>}
+    </ol>
+      </FilteredResults>
     </>
   );
 }
