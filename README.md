@@ -95,6 +95,16 @@ uv run --project backend --env-file .env alembic -c backend/alembic.ini upgrade 
 
 The command can be run again safely; Alembic records the current revision in `alembic_version` and does not recreate already-applied tables. For a first application or a migration test, use an empty disposable PostgreSQL 18 database. The migration does not create extensions or store candidate profiles, application submissions, or outreach data.
 
+## Candidate profile endpoint
+
+`PUT /profile` validates and saves the five documented profile fields; `GET /profile` returns them or a 404 before the first save. The profile is stored in PostgreSQL by Alembic revision `0002_candidate_profile`. The standard backend test command uses a memory store and needs no database. To run the PostgreSQL integration test, create a disposable database whose `POSTGRES_DB` ends in `_test`, set `RUN_PROFILE_DB_TESTS=1`, and run:
+
+```sh
+uv run --project backend --env-file .env python -m unittest backend.tests.test_profile
+```
+
+The test checks the database name before migration or data changes, runs Alembic upgrade, and deletes only the profile row before and after its checks. It never drops a database.
+
 ## Frontend API configuration
 
 Copy `frontend/.env.example` to `frontend/.env.local` and set

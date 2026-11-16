@@ -13,10 +13,11 @@ The versioned schema is managed with Alembic in `backend/migrations/`. The initi
 | `job_requirements` | Structured requirements extracted for one analysis. | `id` primary key; `analysis_id`, `requirement_text`, and `provenance` required; `category` optional; `created_at` required with `now()` default. Provenance is constrained to `explicit`, `inferred`, or `unknown`. | Foreign key to `job_analyses` with `ON DELETE CASCADE`. |
 | `match_assessments` | Fit outcome attached to an analysis. | `id` primary key; `analysis_id`, `match_outcome`, and `assessed_at` required; `score` optional and constrained to 0–1. Outcome is constrained to `match`, `partial_match`, `no_match`, or `unknown`. | Foreign key to `job_analyses` with `ON DELETE CASCADE`. |
 | `review_decisions` | Current human review status for a listing. | `id` primary key; `job_listing_id`, non-empty `review_status`, and `decided_at` required; `decided_at` defaults to `now()`. | Foreign key to `job_listings` with `ON DELETE CASCADE`; unique on `job_listing_id`, so at most one current decision is stored per listing. |
+| `candidate_profile` | The single saved candidate profile used by later matching features. | `id` primary key fixed to `1` by a check constraint; `skills`, `languages`, and `preferred_locations` are JSONB arrays; `experience_years` is non-negative; `work_arrangement` is constrained to `remote`, `hybrid`, `on_site`, or `any`. | The fixed key plus primary key enforce one profile row at the database level. Updated through an atomic PostgreSQL upsert. |
 
 ## Scope boundaries
 
-The schema has no candidate profile, application submission/status, or employer outreach fields. It does not store a complete CV or full source job descriptions. Requirement provenance remains explicit in `job_requirements.provenance`; no missing value is converted to an assumed fact. Candidate-profile API and workflow persistence remain in issues #9 and #18.
+The schema does not store application submission/status, employer outreach fields, a complete CV, contact details, or full source job descriptions. Requirement provenance remains explicit in `job_requirements.provenance`; no missing value is converted to an assumed fact. Candidate-profile workflow persistence beyond the profile API remains in issue #18.
 
 ## Applying revisions
 
