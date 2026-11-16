@@ -327,15 +327,13 @@ class CandidateMatchService:
                 if item.source_reference is not None
             }
             for evidence in assessment.job_evidence:
-                text_matches = (
-                    evidence.text is not None and evidence.text.strip() in allowed_job_texts
-                )
-                reference_matches = (
+                if evidence.text is not None and evidence.text.strip() not in allowed_job_texts:
+                    raise ValueError("job evidence text does not match the supplied criterion")
+                if (
                     evidence.source_reference is not None
-                    and evidence.source_reference.strip() in allowed_job_references
-                )
-                if not (text_matches or reference_matches):
-                    raise ValueError("job evidence does not match the supplied criterion")
+                    and evidence.source_reference.strip() not in allowed_job_references
+                ):
+                    raise ValueError("job evidence source reference does not match the supplied criterion")
             if assessment.status is not CriterionStatus.unknown and not assessment.job_evidence:
                 raise ValueError("known assessment requires supporting job evidence")
 

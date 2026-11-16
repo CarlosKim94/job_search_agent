@@ -276,6 +276,7 @@ class CandidateMatchServiceTest(unittest.TestCase):
         for job_evidence in (
             [{"text": "Python is required."}],
             [{"source_reference": "posting#skills"}],
+            [{"text": "Python is required.", "source_reference": "posting#skills"}],
         ):
             with self.subTest(job_evidence=job_evidence):
                 output = criterion_result(
@@ -293,6 +294,20 @@ class CandidateMatchServiceTest(unittest.TestCase):
         service, _model = self.service([model_result(unrelated)])
         with self.assertRaises(CandidateMatchError):
             service.assess(profile(), job)
+
+        for forged_companion in (
+            {"text": "Python is required.", "source_reference": "forged#skills"},
+            {"text": "Forged posting excerpt.", "source_reference": "posting#skills"},
+        ):
+            output = criterion_result(
+                supporting=[{"field": "skills", "value": "Python"}],
+                job_evidence=[forged_companion],
+            )
+            service, _model = self.service([model_result(output)])
+            with self.subTest(forged_companion=forged_companion), self.assertRaises(
+                CandidateMatchError
+            ):
+                service.assess(profile(), job)
 
     def test_unsupported_index_provenance_or_status_is_rejected(self):
         for result in (
