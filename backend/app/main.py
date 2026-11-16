@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 
@@ -30,6 +31,17 @@ from backend.app.search_workflow import (
 )
 
 app = FastAPI(title="Personal AI Job Search Agent API")
+_cors_origins = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "http://localhost:5173").split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 
 class ProfileStore(Protocol):
@@ -58,8 +70,9 @@ def get_search_run_repository() -> PostgresSearchRunRepository:
         raise HTTPException(status_code=503, detail="Search-run storage unavailable") from error
 
 
+@lru_cache(maxsize=1)
 def get_health_service() -> HealthService:
-    return HealthService()
+    return HealthService.from_environment()
 
 
 @app.get("/health")

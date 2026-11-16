@@ -32,40 +32,75 @@ cp backend/.env.example backend/.env
 uv run --project backend --env-file backend/.env python -m backend.app.main
 ```
 
-The API listens at `http://127.0.0.1:8000` by default. `backend/.env.example`
-sets `API_HOST` and `API_PORT`; change the values in your ignored local copy as
-needed. The `GET /health` endpoint returns `{"status":"healthy"}` when the application
-health component is healthy, and HTTP 503 with `{"detail":"Service unavailable"}`
-when that component reports an unhealthy state. The initial health component
-does not probe external services.
+The API listens at `http://127.0.0.1:8000` by default. Set `POSTGRES_PASSWORD`
+in the ignored backend `.env` to the local database password; set the host to
+`127.0.0.1` when connecting to the Compose-published database from the host.
+`GET /health` returns `{"status":"healthy"}` only when PostgreSQL is reachable
+and the recorded Alembic revision matches the current migration head; otherwise it
+returns HTTP 503 with `{"detail":"Service unavailable"}`. For standalone API
+startup, apply migrations with the documented command before starting the server.
 
-## Local PostgreSQL
+## One-command local application
 
-The Compose file starts only PostgreSQL 18. From the repository root, create a
-local environment file, replace the empty password with a local development
-password, then start the database:
+Requirements: Docker Engine with Docker Compose, Node.js 24 and Python 3.13 only if
+you also run the checks outside containers. The default Compose setup contains
+three services: PostgreSQL 18, the FastAPI backend, and the Vite frontend.
+
+From a clean checkout, create the ignored root settings file and set a local
+PostgreSQL password:
 
 ```sh
 cp .env.example .env
-docker compose up -d db
+# Edit .env and set POSTGRES_PASSWORD to a local development password.
+docker compose up --build -d
 ```
 
-Compose requires `POSTGRES_PASSWORD` to be set. `.env.example` contains no
-password; set one only in the ignored `.env` file. The database is available on
-`localhost` at `POSTGRES_PORT` (5432 by default). `POSTGRES_DB` and
-`POSTGRES_USER` default to `job_search_agent`.
+The database health check gates backend startup. The backend waits for PostgreSQL,
+applies forward-only `alembic upgrade head`, then starts FastAPI. It reports
+healthy only when PostgreSQL is reachable and its recorded Alembic revision
+matches the current migration head. The frontend starts after the API is healthy.
+Migration failures stop backend startup; inspect the service logs with
+`docker compose logs api`. Startup never runs a downgrade or deletes data.
 
-Stop and restart the database without removing its data:
+Open the frontend at <http://localhost:5173>, the API at
+<http://localhost:8000>, and the database on `localhost:5432`. Change `FRONTEND_PORT`,
+`API_PORT`, and `POSTGRES_PORT` in `.env` to resolve host-port conflicts. If you
+change the frontend port, also update `FRONTEND_ORIGIN` to the matching browser
+origin. The frontend calls `http://localhost:${API_PORT}` from the browser; inside
+the Compose network the backend connects to PostgreSQL at `db:5432`.
+
+Check startup and readiness:
 
 ```sh
-docker compose stop db
-docker compose start db
+docker compose ps
+curl --fail http://localhost:8000/health
+docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select version_num from alembic_version"'
 ```
 
-The named `postgres_data` volume keeps data when the container stops or is
-recreated. `docker compose down` removes the container and network but preserves
-the volume. PostgreSQL 18 stores its versioned data directory under
-`/var/lib/postgresql`, so the Compose volume is mounted at that parent path.
+The database is published only on loopback by default. `.env.example` contains
+no password; Compose refuses to start until one is set in the ignored `.env`.
+
+### Stop, restart, and retain local data
+
+```sh
+docker compose stop
+docker compose start
+```
+
+Stopping and starting services preserves state. `docker compose down` removes the
+containers and network but preserves the named `postgres_data` volume. The volume
+is mounted at `/var/lib/postgresql`, the correct parent path for the versioned
+data directory used by the PostgreSQL 18 image.
+
+### Destructive local data cleanup
+
+The following command permanently deletes all PostgreSQL data in the Compose
+volume. Back up anything you need first. It is not part of normal startup or
+shutdown:
+
+```sh
+docker compose down -v
+```
 
 Back up and restore the current database with:
 
@@ -74,14 +109,7 @@ docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > d
 cat db-backup.sql | docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" "$POSTGRES_DB"'
 ```
 
-Keep database backups private; `db-backup.sql` is ignored by Git. To permanently
-remove the local database and its saved data, run:
-
-```sh
-docker compose down -v
-```
-
-This deletes the named volume. Back up any data you need before running it.
+Keep database backups private; `db-backup.sql` is ignored by Git.
 
 ## Database schema migrations
 
@@ -111,8 +139,7 @@ The backend `JobAnalysisService` extracts requirements into the validated schema
 
 ## Frontend API configuration
 
-Copy `frontend/.env.example` to `frontend/.env.local` and set
-`VITE_API_BASE_URL` to a local API address when one is available. Until then,
-leave it unset: the page displays an API configuration message, and activating
-the Find Jobs button sends no request. The current dashboard shell does not
-perform searches even when the URL is configured.
+For standalone Vite development, copy `frontend/.env.example` to
+`frontend/.env.local` and set `VITE_API_BASE_URL=http://localhost:8000`. Compose
+sets the browser-facing URL from `API_PORT` automatically. Do not set a
+container-only hostname such as `api` in this browser-facing variable.
