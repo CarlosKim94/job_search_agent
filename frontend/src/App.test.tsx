@@ -1,10 +1,24 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, filterSearchResults, FilteredResults, LATEST_RUN_STORAGE_KEY, restoreLatestSearch, ResultFilterControls, ReviewActionButtons, SearchResults, SearchRunState, submitReviewAction, submitSearch, type SearchSubmissionState, type ReviewSubmissionState } from "./App";
 import type { ReviewAction, SearchRunResponse } from "./searchApi";
 
-afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+let mountedRoot: Root | null = null;
+let mountedContainer: HTMLElement | null = null;
+
+afterEach(async () => {
+  if (mountedRoot) {
+    await act(async () => mountedRoot?.unmount());
+    mountedRoot = null;
+  }
+  mountedContainer?.remove();
+  mountedContainer = null;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 const response: SearchRunResponse = {
   run_id: "run-1", status: "completed", results: [{
@@ -202,6 +216,38 @@ describe("App", () => {
     const restored = filterSearchResults(results, outcome, location);
     expect(restored).toHaveLength(2);
     expect(renderToStaticMarkup(<FilteredResults total={results.length} visible={restored.length}><ol><li>Match listing</li><li>Partial listing</li></ol></FilteredResults>)).toContain("Partial listing");
+  });
+
+  it("uses browser select and click events to show filtered-empty, then restore all results", async () => {
+    const results: SearchRunResponse["results"] = [
+      { listing: { title: "Match listing", location: "Amsterdam" }, status: "suitable", matching: { outcome: "match" } },
+      { listing: { title: "Partial listing", location: "Rotterdam" }, status: "suitable", matching: { outcome: "partial_match" } },
+    ];
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    mountedContainer = container;
+    mountedRoot = createRoot(container);
+    await act(async () => mountedRoot?.render(<SearchResults response={{ run_id: "filter-run", status: "completed", results }} />));
+
+    const outcome = container.querySelector<HTMLSelectElement>("#outcome-filter")!;
+    const location = container.querySelector<HTMLSelectElement>("#location-filter")!;
+    const setNativeValue = (element: HTMLSelectElement, value: string) => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(element, value);
+      element.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    await act(async () => {
+      setNativeValue(outcome, "no_match");
+      setNativeValue(location, "amsterdam");
+    });
+    expect(container.textContent).toContain("No results match the selected filters.");
+    expect(container.textContent).not.toContain("Match listing");
+    expect(container.textContent).not.toContain("Partial listing");
+
+    const clear = [...container.querySelectorAll("button")].find((button) => button.textContent === "Clear filters")!;
+    await act(async () => clear.click());
+    expect(container.textContent).not.toContain("No results match the selected filters.");
+    expect(container.textContent).toContain("Match listing");
+    expect(container.textContent).toContain("Partial listing");
   });
 
   it("restores the UUID-only session run with current review status and clears invalid identifiers", async () => {
