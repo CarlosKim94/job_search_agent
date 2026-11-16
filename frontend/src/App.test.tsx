@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App, SearchResults, SearchRunState } from "./App";
+import { App, SearchResults, SearchRunState, submitSearch, type SearchSubmissionState } from "./App";
 import type { SearchRunResponse } from "./searchApi";
 
 afterEach(() => vi.unstubAllEnvs());
@@ -71,5 +71,47 @@ describe("App", () => {
     expect(html).toContain("Check the API connection and try again.");
     const empty = renderToStaticMarkup(<SearchRunState loading={false} notice="Search completed. 0 results found." error={null} response={{ ...response, results: [] }} />);
     expect(empty).toContain("No results found for this search.");
+  });
+
+  it("submits exactly once while pending, disables loading, and renders partial failure results", async () => {
+    let resolveFetch!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const state: SearchSubmissionState = {
+      apiBaseUrl: "http://localhost:8000/", keywords: "  platform engineer ", location: " Amsterdam ", inFlight: { current: false },
+      setLoading: vi.fn(), setResponse: vi.fn(), setError: vi.fn(), setNotice: vi.fn(),
+    };
+    const event = { preventDefault: vi.fn() };
+    const first = submitSearch(event, state);
+    expect(state.inFlight.current).toBe(true);
+    expect(state.setLoading).toHaveBeenLastCalledWith(true);
+    await submitSearch(event, state);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("http://localhost:8000/search-runs", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ query: { keywords: ["platform engineer"], region: "Amsterdam" } }),
+    }));
+
+    const failed: SearchRunResponse = { run_id: "r-failed", status: "failed", failure_reason: "workflow_failed", results: [{ listing: { title: "Partial listing" }, status: "uncertain" }] };
+    resolveFetch(new Response(JSON.stringify(failed), { status: 502 }));
+    await first;
+    expect(state.inFlight.current).toBe(false);
+    expect(state.setLoading).toHaveBeenLastCalledWith(false);
+    expect(state.setResponse).toHaveBeenCalledWith(failed);
+    expect(state.setError).toHaveBeenCalledWith(expect.stringContaining("workflow_failed"));
+    const rendered = renderToStaticMarkup(<SearchRunState loading={false} notice="Search finished with a failure." error="The search could not be completed (workflow_failed). Partial results are shown below when available." response={failed} />);
+    expect(rendered).toContain("Partial listing");
+    expect(rendered).toContain('role="alert"');
+  });
+
+  it("prevents request creation when the API is unconfigured", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const state: SearchSubmissionState = {
+      apiBaseUrl: "  ", keywords: "engineer", location: "", inFlight: { current: false },
+      setLoading: vi.fn(), setResponse: vi.fn(), setError: vi.fn(), setNotice: vi.fn(),
+    };
+    await submitSearch({ preventDefault: vi.fn() }, state);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(state.setLoading).not.toHaveBeenCalled();
   });
 });

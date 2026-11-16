@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { postSearchRun, type SearchRunResponse } from "./searchApi";
 
 function safeHttpUrl(value: unknown): string | null {
@@ -71,6 +71,45 @@ export function SearchRunState({ loading, notice, error, response }: { loading: 
   </>;
 }
 
+export interface SearchSubmissionState {
+  apiBaseUrl: string;
+  keywords: string;
+  location: string;
+  inFlight: { current: boolean };
+  setLoading: (value: boolean) => void;
+  setResponse: (value: SearchRunResponse | null) => void;
+  setError: (value: string | null) => void;
+  setNotice: (value: string) => void;
+}
+
+export async function submitSearch(event: Pick<FormEvent<HTMLFormElement>, "preventDefault">, state: SearchSubmissionState): Promise<void> {
+  event.preventDefault();
+  const apiBaseUrl = state.apiBaseUrl.trim();
+  const keyword = state.keywords.trim();
+  if (state.inFlight.current || !apiBaseUrl || !keyword) return;
+  state.inFlight.current = true;
+  state.setLoading(true);
+  state.setResponse(null);
+  state.setError(null);
+  state.setNotice("Searching listings…");
+  try {
+    const result = await postSearchRun(apiBaseUrl, { keywords: [keyword], region: state.location.trim() });
+    state.setResponse(result);
+    if (result.status === "failed") {
+      state.setError(`The search could not be completed (${result.failure_reason ?? "search_failed"}). Partial results are shown below when available.`);
+      state.setNotice("Search finished with a failure.");
+    } else {
+      state.setNotice(`Search completed. ${result.results.length} results found.`);
+    }
+  } catch {
+    state.setError("The search could not be completed. Check the API connection and try again.");
+    state.setNotice("Search failed.");
+  } finally {
+    state.inFlight.current = false;
+    state.setLoading(false);
+  }
+}
+
 export function App() {
   const apiBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim() ?? "";
   const [keywords, setKeywords] = useState("");
@@ -79,31 +118,8 @@ export function App() {
   const [response, setResponse] = useState<SearchRunResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
+  const inFlight = useRef(false);
   const configured = Boolean(apiBaseUrl);
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (loading || !configured || !keywords.trim()) return;
-    setLoading(true);
-    setResponse(null);
-    setError(null);
-    setNotice("Searching listings…");
-    try {
-      const result = await postSearchRun(apiBaseUrl, { keywords: [keywords.trim()], region: location.trim() });
-      setResponse(result);
-      if (result.status === "failed") {
-        setError(`The search could not be completed (${result.failure_reason ?? "search_failed"}). Partial results are shown below when available.`);
-        setNotice("Search finished with a failure.");
-      } else {
-        setNotice(`Search completed. ${result.results.length} results found.`);
-      }
-    } catch {
-      setError("The search could not be completed. Check the API connection and try again.");
-      setNotice("Search failed.");
-    } finally {
-      setLoading(false);
-    }
-  }
 
   return <>
     <header><nav aria-label="Primary navigation"><a href="#home">Personal AI Job Search Agent</a><a href="#find-jobs">Find jobs</a></nav></header>
@@ -112,7 +128,7 @@ export function App() {
       <section id="find-jobs" aria-labelledby="search-title">
         <h2 id="search-title">Start a job search</h2>
         {!configured && <p role="status">API endpoint not configured. Set VITE_API_BASE_URL in frontend/.env.local to enable search.</p>}
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={(event) => { void submitSearch(event, { apiBaseUrl, keywords, location, inFlight, setLoading, setResponse, setError, setNotice }); }}>
           <label htmlFor="keywords">Keywords</label><input id="keywords" name="keywords" required value={keywords} onChange={(event) => setKeywords(event.target.value)} />
           <label htmlFor="location">Location (optional)</label><input id="location" name="location" value={location} onChange={(event) => setLocation(event.target.value)} />
           <button type="submit" disabled={!configured || loading || !keywords.trim()}>{loading ? "Searching…" : "Find Jobs"}</button>
