@@ -1,0 +1,81 @@
+{
+  "criteria": [
+    {
+      "category": "role",
+      "value": "Software Engineer",
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "We are hiring a Software Engineer."}
+      ]
+    },
+    {
+      "category": "location",
+      "value": "Amsterdam",
+      "provenance": "explicit",
+      "evidence": [
+        {"source_reference": "posting#office-location"}
+      ]
+    },
+    {
+      "category": "seniority",
+      "value": "senior",
+      "provenance": "inferred",
+      "evidence": [
+        {"text": "The role requires leading projects and mentoring engineers."}
+      ]
+    },
+    {
+      "category": "skill",
+      "value": "Python",
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "Production experience with Python is required."}
+      ]
+    },
+    {
+      "category": "skill",
+      "value": "PostgreSQL",
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "Experience with PostgreSQL is preferred."}
+      ]
+    },
+    {
+      "category": "experience",
+      "value": {"minimum_years": 3},
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "At least three years of relevant experience."}
+      ]
+    },
+    {
+      "category": "language",
+      "value": {"language": "English", "level": "C1"},
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "Professional English is required."}
+      ]
+    },
+    {
+      "category": "work_arrangement",
+      "value": "hybrid",
+      "provenance": "explicit",
+      "evidence": [
+        {"text": "The team works from the Amsterdam office two days per week."}
+      ]
+    },
+    {
+      "category": "other",
+      "value": null,
+      "provenance": "unknown",
+      "evidence": [
+        {"text": "The posting does not mention a security-clearance requirement."}
+      ]
+    },
+    {
+      "category": "language",
+      "value": null,
+      "provenance": "unknown"
+    }
+  ]
+}
