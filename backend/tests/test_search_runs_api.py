@@ -16,19 +16,24 @@ from backend.app.eligibility import (
     EligibilityCriterionResult,
     EligibilityOutcome,
 )
-from backend.app.main import app, get_profile_store, get_search_workflow
+from backend.app.main import (
+    app,
+    get_profile_store,
+    get_search_run_repository,
+    get_search_workflow,
+)
 from backend.app.profile_models import Profile
+from backend.app.job_requirements import (
+    JobRequirement,
+    JobRequirements,
+    RequirementEvidence,
+)
 from backend.app.search_workflow import (
     ListingStatus,
     ListingWorkflowResult,
     RunStatus,
     SearchWorkflowResult,
     WorkflowFailureReason,
-)
-from backend.app.job_requirements import (
-    JobRequirement,
-    JobRequirements,
-    RequirementEvidence,
 )
 
 
@@ -111,21 +116,45 @@ class ControlledWorkflow:
     def __init__(self, result=None, error=None):
         self.result = result or SearchWorkflowResult(status=RunStatus.completed, results=[])
         self.error = error
+        self.persist_result = None
         self.calls = []
 
     def invoke(self, state):
         self.calls.append(state)
         if self.error is not None:
             raise self.error
+        if self.persist_result is not None:
+            state["run_persistence"].save(self.persist_result)
         return {"result": self.result}
+
+
+class MemorySearchRunRepository:
+    def __init__(self):
+        self.runs = {}
+        self.saved = []
+
+    def create_run(self, run_id, query):
+        self.runs[str(run_id)] = {"query": query, "status": "pending"}
+
+    def mark_running(self, run_id):
+        self.runs[str(run_id)]["status"] = "running"
+
+    def save_result(self, run_id, result):
+        self.saved.append((str(run_id), result))
+        return f"saved:{result.listing['source_listing_id']}"
+
+    def finish_run(self, run_id, status):
+        self.runs[str(run_id)]["status"] = str(status)
 
 
 class SearchRunsApiTest(unittest.TestCase):
     def setUp(self):
         self.store = MemoryProfileStore()
         self.workflow = ControlledWorkflow()
+        self.repository = MemorySearchRunRepository()
         app.dependency_overrides[get_profile_store] = lambda: self.store
         app.dependency_overrides[get_search_workflow] = lambda: self.workflow
+        app.dependency_overrides[get_search_run_repository] = lambda: self.repository
         self.client = TestClient(app)
 
     def tearDown(self):
@@ -141,7 +170,13 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(body["results"], [])
         self.assertEqual(body["failure_reason"], None)
         self.assertEqual(len(self.workflow.calls), 1)
-        self.assertEqual(self.workflow.calls[0], {"query": query, "profile": PROFILE})
+        workflow_state = self.workflow.calls[0]
+        self.assertEqual(workflow_state["query"], query)
+        self.assertEqual(workflow_state["profile"], PROFILE)
+        self.assertEqual(workflow_state["run_id"], body["run_id"])
+        self.assertEqual(str(workflow_state["run_persistence"].run_id), body["run_id"])
+        self.assertEqual(self.repository.runs[body["run_id"]]["query"], query)
+        self.assertEqual(self.repository.runs[body["run_id"]]["status"], "completed")
         self.assertEqual(self.store.get_calls, 1)
 
     def test_completed_result_preserves_listing_status_and_strips_transient_fields(self):
@@ -165,6 +200,14 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertNotIn(FULL_PRIVATE_DESCRIPTION, response.text)
         self.assertNotIn("PRIVATE SOURCE REFERENCE", response.text)
 
+    def test_workflow_persistence_is_scoped_to_the_response_run_identifier(self):
+        self.workflow.persist_result = listing_result()
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 200)
+        run_id, saved_result = self.repository.saved[0]
+        self.assertEqual(run_id, response.json()["run_id"])
+        self.assertEqual(saved_result.listing["source_listing_id"], "role-1")
+
     def test_terminal_failure_returns_safe_workflow_failure_reason(self):
         self.workflow.result = SearchWorkflowResult(
             status=RunStatus.failed,
@@ -175,12 +218,14 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["status"], "failed")
         self.assertEqual(response.json()["failure_reason"], "analysis_failed")
+        self.assertEqual(self.repository.runs[response.json()["run_id"]]["status"], "failed")
 
     def test_workflow_exception_is_returned_as_fixed_safe_failure(self):
         self.workflow.error = RuntimeError("secret prompt and credential")
         response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
         self.assertEqual(response.status_code, 502)
         self.assertEqual(response.json()["failure_reason"], "workflow_failed")
+        self.assertEqual(self.repository.runs[response.json()["run_id"]]["status"], "failed")
         self.assertNotIn("secret prompt", response.text)
         self.assertNotIn("credential", response.text)
 
@@ -220,6 +265,7 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(response.json(), {"detail": "Search workflow unavailable"})
         self.assertEqual(self.store.get_calls, 0)
         self.assertEqual(self.workflow.calls, [])
+        self.assertEqual(self.repository.runs, {})
 
     def test_raising_profile_store_returns_safe_503_without_invoking_workflow(self):
         class UnavailableProfileStore:
@@ -238,6 +284,8 @@ class SearchRunsApiTest(unittest.TestCase):
         second = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}}).json()
         self.assertNotEqual(first["run_id"], second["run_id"])
         self.assertEqual(len(self.workflow.calls), 2)
+        self.assertEqual(self.repository.runs[first["run_id"]]["status"], "completed")
+        self.assertEqual(self.repository.runs[second["run_id"]]["status"], "completed")
 
 
 if __name__ == "__main__":

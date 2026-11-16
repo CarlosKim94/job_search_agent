@@ -55,7 +55,7 @@ class DiscoveryAdapter(Protocol):
 
 
 class PersistenceAdapter(Protocol):
-    def save(self, result: "ListingWorkflowResult") -> str: ...
+    def save(self, result: "ListingWorkflowResult") -> str | None: ...
 
 
 class ListingWorkflowResult(BaseModel):
@@ -84,6 +84,8 @@ class SearchWorkflowState(TypedDict, total=False):
 
     query: dict[str, JsonValue]
     profile: Profile
+    run_id: str
+    run_persistence: PersistenceAdapter
     status: RunStatus
     discovered: list[dict[str, Any]]
     normalized: list[dict[str, Any]]
@@ -218,7 +220,11 @@ def build_search_workflow(
         refs = list(state["persisted_refs"])
         attempts_total = state["attempts"].get("persistence", 0)
         updated_results = list(state["results"])
+        active_persistence = state.get("run_persistence", persistence)
         for index, result in enumerate(updated_results):
+            # Hard exclusions never enter the semantic persistence path. The
+            # run-scoped adapter may accept an uncertain result but omit it
+            # from durable #8 storage while preserving #16's adapter route.
             if result.status is ListingStatus.excluded:
                 continue
             attempts = 0
@@ -226,7 +232,9 @@ def build_search_workflow(
                 attempts += 1
                 attempts_total += 1
                 try:
-                    reference = persistence.save(result)
+                    reference = active_persistence.save(result)
+                    if reference is None:
+                        break
                     if not isinstance(reference, str) or not reference.strip():
                         raise ValueError("invalid_persistence_reference")
                     updated_results[index] = result.model_copy(update={"persisted_ref": reference})
@@ -295,10 +303,20 @@ def build_search_workflow(
 
 
 def run_search_workflow(
-    workflow: Any, query: Mapping[str, JsonValue], profile: Profile
+    workflow: Any,
+    query: Mapping[str, JsonValue],
+    profile: Profile,
+    *,
+    run_id: str | None = None,
+    persistence_adapter: PersistenceAdapter | None = None,
 ) -> SearchWorkflowResult:
     """Run the compiled graph and return its validated terminal result."""
-    final_state = workflow.invoke({"query": dict(query), "profile": profile})
+    initial_state: dict[str, Any] = {"query": dict(query), "profile": profile}
+    if run_id is not None:
+        initial_state["run_id"] = run_id
+    if persistence_adapter is not None:
+        initial_state["run_persistence"] = persistence_adapter
+    final_state = workflow.invoke(initial_state)
     return SearchWorkflowResult.model_validate(final_state["result"].model_dump(mode="python"))
 
 

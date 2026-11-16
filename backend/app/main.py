@@ -15,6 +15,10 @@ from backend.app.health import HealthService
 from backend.app.profile_models import Profile
 from backend.app.profile_store import PostgresProfileStore
 from backend.app.job_requirements import RequirementEvidence
+from backend.app.search_run_repository import (
+    PostgresSearchRunRepository,
+    RunScopedPersistenceAdapter,
+)
 from backend.app.search_workflow import (
     ListingWorkflowResult,
     RunStatus,
@@ -41,6 +45,14 @@ def get_profile_store() -> ProfileStore:
 def get_search_workflow():
     """Return the configured workflow, or None until its adapters are configured."""
     return None
+
+
+@lru_cache(maxsize=1)
+def get_search_run_repository() -> PostgresSearchRunRepository:
+    try:
+        return PostgresSearchRunRepository.from_environment()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail="Search-run storage unavailable") from error
 
 
 def get_health_service() -> HealthService:
@@ -184,6 +196,7 @@ async def create_search_run(
     request: Request,
     store: ProfileStore = Depends(get_profile_store),
     workflow=Depends(get_search_workflow),
+    repository: PostgresSearchRunRepository = Depends(get_search_run_repository),
 ) -> SearchRunResponse | JSONResponse:
     body = await _read_search_request_body(request)
     try:
@@ -208,20 +221,41 @@ async def create_search_run(
 
     run_id = str(uuid4())
     try:
-        result = run_search_workflow(workflow, payload.query, profile)
+        repository.create_run(run_id, payload.query)
+        repository.mark_running(run_id)
+    except Exception:
+        _try_finish_run(repository, run_id, RunStatus.failed)
+        raise HTTPException(status_code=503, detail="Search-run storage unavailable") from None
+
+    try:
+        result = run_search_workflow(
+            workflow,
+            payload.query,
+            profile,
+            run_id=run_id,
+            persistence_adapter=RunScopedPersistenceAdapter(repository, run_id),
+        )
     except Exception:
         # Workflow exception details can contain model prompts or source payloads.
+        _try_finish_run(repository, run_id, RunStatus.failed)
         return _failed_search_response(run_id, "workflow_failed", [])
 
     result = _safe_workflow_result(result)
     if result.status is RunStatus.failed:
+        _try_finish_run(repository, run_id, RunStatus.failed)
         return _failed_search_response(
             run_id,
             result.failure_reason.value if result.failure_reason else "workflow_failed",
             result.results,
         )
     if result.status is not RunStatus.completed:
+        _try_finish_run(repository, run_id, RunStatus.failed)
         return _failed_search_response(run_id, "workflow_nonterminal", result.results)
+    try:
+        repository.finish_run(run_id, RunStatus.completed)
+    except Exception:
+        _try_finish_run(repository, run_id, RunStatus.failed)
+        return _failed_search_response(run_id, "persistence_failed", result.results)
     return SearchRunResponse(
         run_id=run_id,
         status=RunStatus.completed,
@@ -240,6 +274,14 @@ def _failed_search_response(
         failure_reason=failure_reason,
     )
     return JSONResponse(status_code=502, content=payload.model_dump(mode="json"))
+
+
+def _try_finish_run(repository, run_id: str, status: RunStatus) -> None:
+    try:
+        repository.finish_run(run_id, status)
+    except Exception:
+        # Preserve the original failure and never expose the database exception.
+        return
 
 
 def main() -> None:

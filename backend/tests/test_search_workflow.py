@@ -105,6 +105,15 @@ class FakePersistence:
         return f"saved:{result.listing['source_listing_id']}"
 
 
+class RecordingRunPersistence:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, result):
+        self.saved.append(result)
+        return f"run-saved:{result.listing['source_listing_id']}"
+
+
 class FakeAnalysis:
     def __init__(self, fail_on=None):
         self.fail_on = fail_on
@@ -222,6 +231,22 @@ class SearchWorkflowTest(unittest.TestCase):
         self.assertNotIn("job_description", result.results[0].listing)
         self.assertNotIn("source_reference", result.results[0].listing)
 
+    def test_run_scoped_persistence_adapter_overrides_graph_default(self):
+        workflow = build(
+            FakeDiscovery([discovered("run-bound", "suitable")]),
+            FakePersistence(),
+        )
+        run_persistence = RecordingRunPersistence()
+        result = run_search_workflow(
+            workflow,
+            {"keyword": "engineer"},
+            profile(),
+            run_id="11111111-1111-4111-8111-111111111111",
+            persistence_adapter=run_persistence,
+        )
+        self.assertEqual(result.persisted_refs, ["run-saved:run-bound"])
+        self.assertEqual(len(run_persistence.saved), 1)
+
     def test_duplicate_discoveries_are_normalized_before_service_calls(self):
         first = discovered("same-id", "suitable")
         duplicate = discovered("same-id", "duplicate description")
@@ -259,7 +284,7 @@ class SearchWorkflowTest(unittest.TestCase):
         self.assertEqual(matching.calls, 0)
         self.assertEqual(persistence.calls, 0)
 
-    def test_uncertain_route_retains_reason_and_continues_to_match_and_persist(self):
+    def test_uncertain_route_retains_reason_and_continues_through_persistence_adapter(self):
         discovery = FakeDiscovery([discovered("3", "uncertain")])
         persistence = FakePersistence()
         matching = FakeMatching()
