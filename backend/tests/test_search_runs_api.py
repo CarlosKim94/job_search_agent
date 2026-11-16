@@ -3,6 +3,19 @@ from uuid import UUID
 
 from fastapi.testclient import TestClient
 
+from backend.app.candidate_matching import (
+    CandidateEvidence,
+    CandidateMatchAssessment,
+    CriterionAssessment,
+    CriterionStatus,
+    MatchOutcome,
+)
+from backend.app.eligibility import (
+    CriterionOutcome,
+    EligibilityAssessment,
+    EligibilityCriterionResult,
+    EligibilityOutcome,
+)
 from backend.app.main import app, get_profile_store, get_search_workflow
 from backend.app.profile_models import Profile
 from backend.app.search_workflow import (
@@ -12,8 +25,11 @@ from backend.app.search_workflow import (
     SearchWorkflowResult,
     WorkflowFailureReason,
 )
-from backend.app.eligibility import EligibilityAssessment, EligibilityOutcome
-from backend.app.job_requirements import JobRequirements
+from backend.app.job_requirements import (
+    JobRequirement,
+    JobRequirements,
+    RequirementEvidence,
+)
 
 
 PROFILE = Profile.model_validate(
@@ -25,6 +41,7 @@ PROFILE = Profile.model_validate(
         "work_arrangement": "any",
     }
 )
+FULL_PRIVATE_DESCRIPTION = "PRIVATE FULL DESCRIPTION. " + ("A very detailed role requirement. " * 30)
 
 
 def listing_result():
@@ -33,12 +50,50 @@ def listing_result():
             "source": "Synthetic",
             "source_listing_id": "role-1",
             "title": "Engineer",
-            "job_description": "PRIVATE FULL DESCRIPTION",
+            "job_description": FULL_PRIVATE_DESCRIPTION,
             "source_reference": "PRIVATE SOURCE REFERENCE",
         },
         status=ListingStatus.suitable,
-        requirements=JobRequirements(criteria=[]),
-        eligibility=EligibilityAssessment(outcome=EligibilityOutcome.suitable, reasons=[], criteria=[]),
+        requirements=JobRequirements(
+            criteria=[
+                JobRequirement(
+                    category="role",
+                    value="Engineer",
+                    provenance="explicit",
+                    evidence=[RequirementEvidence(text=FULL_PRIVATE_DESCRIPTION)],
+                )
+            ]
+        ),
+        eligibility=EligibilityAssessment(
+            outcome=EligibilityOutcome.suitable,
+            reasons=[],
+            criteria=[
+                EligibilityCriterionResult(
+                    category="role",
+                    value="Engineer",
+                    provenance="explicit",
+                    outcome=CriterionOutcome.compatible,
+                    rule="test",
+                    reason="Compatible.",
+                    job_evidence=[RequirementEvidence(text=FULL_PRIVATE_DESCRIPTION)],
+                )
+            ],
+        ),
+        matching=CandidateMatchAssessment(
+            criteria=[
+                CriterionAssessment(
+                    criterion_index=0,
+                    category="skill",
+                    provenance="explicit",
+                    status=CriterionStatus.supported,
+                    supporting_evidence=[CandidateEvidence(field="skills", value="Python")],
+                    job_evidence=[RequirementEvidence(text=FULL_PRIVATE_DESCRIPTION)],
+                )
+            ],
+            outcome=MatchOutcome.match,
+            score=0.9,
+            uncertainty=False,
+        ),
     )
 
 
@@ -98,7 +153,16 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(item["listing"]["title"], "Engineer")
         self.assertNotIn("job_description", item["listing"])
         self.assertNotIn("source_reference", item["listing"])
-        self.assertNotIn("PRIVATE FULL DESCRIPTION", response.text)
+        evidence_text = item["requirements"]["criteria"][0]["evidence"][0]["text"]
+        self.assertLessEqual(len(evidence_text), 240)
+        self.assertNotEqual(evidence_text, FULL_PRIVATE_DESCRIPTION)
+        for evidence in (
+            item["eligibility"]["criteria"][0]["job_evidence"][0],
+            item["matching"]["criteria"][0]["job_evidence"][0],
+        ):
+            self.assertLessEqual(len(evidence["text"]), 240)
+            self.assertNotEqual(evidence["text"], FULL_PRIVATE_DESCRIPTION)
+        self.assertNotIn(FULL_PRIVATE_DESCRIPTION, response.text)
         self.assertNotIn("PRIVATE SOURCE REFERENCE", response.text)
 
     def test_terminal_failure_returns_safe_workflow_failure_reason(self):
@@ -155,6 +219,18 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "Search workflow unavailable"})
         self.assertEqual(self.store.get_calls, 0)
+        self.assertEqual(self.workflow.calls, [])
+
+    def test_raising_profile_store_returns_safe_503_without_invoking_workflow(self):
+        class UnavailableProfileStore:
+            def get(self):
+                raise RuntimeError("database credential details")
+
+        app.dependency_overrides[get_profile_store] = lambda: UnavailableProfileStore()
+        response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"detail": "Profile storage unavailable"})
+        self.assertNotIn("credential", response.text)
         self.assertEqual(self.workflow.calls, [])
 
     def test_each_request_gets_a_distinct_run_id(self):

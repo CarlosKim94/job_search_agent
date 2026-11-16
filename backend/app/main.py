@@ -1,6 +1,7 @@
 import os
 import json
 import math
+from collections.abc import Sequence
 from typing import Protocol
 from functools import lru_cache
 from uuid import uuid4
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
 from backend.app.health import HealthService
 from backend.app.profile_models import Profile
 from backend.app.profile_store import PostgresProfileStore
+from backend.app.job_requirements import RequirementEvidence
 from backend.app.search_workflow import (
     ListingWorkflowResult,
     RunStatus,
@@ -79,6 +81,7 @@ class SearchRunResponse(BaseModel):
 
 
 MAX_SEARCH_REQUEST_BYTES = 64 * 1024
+MAX_RESPONSE_EVIDENCE_TEXT_LENGTH = 240
 
 
 def _parse_json_float(value: str) -> float:
@@ -113,7 +116,7 @@ async def _read_search_request_body(request: Request) -> bytes:
 
 
 def _safe_workflow_result(result: SearchWorkflowResult) -> SearchWorkflowResult:
-    """Remove transient source and description fields from returned listings."""
+    """Remove transient data and bound evidence quotations in returned listings."""
     safe_results = []
     for item in result.results:
         safe_listing = {
@@ -121,8 +124,59 @@ def _safe_workflow_result(result: SearchWorkflowResult) -> SearchWorkflowResult:
             for key, value in item.listing.items()
             if key not in {"job_description", "source_reference"}
         }
-        safe_results.append(item.model_copy(update={"listing": safe_listing}))
+        requirements = item.requirements.model_copy(
+            update={
+                "criteria": [
+                    criterion.model_copy(
+                        update={"evidence": _bound_evidence(criterion.evidence)}
+                    )
+                    for criterion in item.requirements.criteria
+                ]
+            }
+        )
+        eligibility = item.eligibility.model_copy(
+            update={
+                "criteria": [
+                    criterion.model_copy(
+                        update={"job_evidence": _bound_evidence(criterion.job_evidence)}
+                    )
+                    for criterion in item.eligibility.criteria
+                ]
+            }
+        )
+        matching = item.matching
+        if matching is not None:
+            matching = matching.model_copy(
+                update={
+                    "criteria": [
+                        criterion.model_copy(
+                            update={"job_evidence": _bound_evidence(criterion.job_evidence)}
+                        )
+                        for criterion in matching.criteria
+                    ]
+                }
+            )
+        safe_results.append(
+            item.model_copy(
+                update={
+                    "listing": safe_listing,
+                    "requirements": requirements,
+                    "eligibility": eligibility,
+                    "matching": matching,
+                }
+            )
+        )
     return result.model_copy(update={"results": safe_results})
+
+
+def _bound_evidence(evidence: Sequence[RequirementEvidence]) -> list[RequirementEvidence]:
+    bounded = []
+    for entry in evidence:
+        text = entry.text
+        if text is not None and len(text) > MAX_RESPONSE_EVIDENCE_TEXT_LENGTH:
+            text = text[: MAX_RESPONSE_EVIDENCE_TEXT_LENGTH - 1].rstrip() + "…"
+        bounded.append(entry.model_copy(update={"text": text}))
+    return bounded
 
 
 @app.post("/search-runs", response_model=SearchRunResponse)
