@@ -48,6 +48,9 @@ class ReviewStatus(StrEnum):
     manual_review = "manual_review"
 
 
+MAX_PERSISTED_REQUIREMENT_VALUE_LENGTH = 120
+
+
 class PersistedRequirement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -64,6 +67,7 @@ class PersistedListingResult(BaseModel):
     match_outcome: MatchOutcome
     score: float | None
     review_status: ReviewStatus
+    analysis_version: int | None
 
 
 class PersistedSearchRun(BaseModel):
@@ -204,19 +208,23 @@ class PostgresSearchRunRepository:
                 .with_for_update()
             ).scalar_one()
 
+            analysis_id = self._resolve_analysis(
+                connection, listing_id, requirement_values
+            )
             connection.execute(
                 pg_insert(search_run_listings)
-                .values(search_run_id=run, job_listing_id=listing_id)
-                .on_conflict_do_nothing(
+                .values(
+                    search_run_id=run,
+                    job_listing_id=listing_id,
+                    analysis_id=analysis_id,
+                )
+                .on_conflict_do_update(
                     index_elements=[
                         search_run_listings.c.search_run_id,
                         search_run_listings.c.job_listing_id,
-                    ]
+                    ],
+                    set_={"analysis_id": analysis_id},
                 )
-            )
-
-            analysis_id = self._resolve_analysis(
-                connection, listing_id, requirement_values
             )
             existing_assessment = connection.execute(
                 select(match_assessments.c.id).where(
@@ -347,7 +355,11 @@ class PostgresSearchRunRepository:
             if run is None:
                 return None
             associations = connection.execute(
-                select(job_listings, review_decisions.c.review_status)
+                select(
+                    job_listings,
+                    search_run_listings.c.analysis_id,
+                    review_decisions.c.review_status,
+                )
                 .select_from(
                     search_run_listings.join(
                         job_listings,
@@ -376,12 +388,17 @@ class PostgresSearchRunRepository:
     @staticmethod
     def _load_listing_result(connection, listing_row) -> PersistedListingResult:
         listing_id = listing_row["id"]
-        analysis = connection.execute(
-            select(job_analyses.c.id)
-            .where(job_analyses.c.job_listing_id == listing_id)
-            .order_by(job_analyses.c.analysis_version.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        analysis = None
+        analysis_version = None
+        if listing_row["analysis_id"] is not None:
+            analysis = connection.execute(
+                select(job_analyses.c.id, job_analyses.c.analysis_version).where(
+                    job_analyses.c.id == listing_row["analysis_id"]
+                )
+            ).first()
+            if analysis is not None:
+                analysis_version = analysis.analysis_version
+                analysis = analysis.id
         requirements: list[PersistedRequirement] = []
         outcome = MatchOutcome.unknown
         score: float | None = None
@@ -433,6 +450,7 @@ class PostgresSearchRunRepository:
             match_outcome=outcome,
             score=score,
             review_status=ReviewStatus(listing_row["review_status"] or "unreviewed"),
+            analysis_version=analysis_version,
         )
 
 
@@ -519,10 +537,15 @@ def _timestamp(value: Any, field: str, *, optional: bool = False) -> datetime | 
 
 def _requirement_values(result: ListingWorkflowResult) -> list[dict[str, str | None]]:
     values = []
+    description = result.listing.get("job_description")
     for criterion in result.requirements.criteria:
+        if isinstance(description, str) and _contains_exact_text(criterion.value, description):
+            raise ValueError("Requirement value duplicates the full job description")
         requirement_text = json.dumps(
             criterion.value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
         )
+        if len(requirement_text) > MAX_PERSISTED_REQUIREMENT_VALUE_LENGTH:
+            raise ValueError("Requirement value exceeds the safe persistence limit")
         values.append(
             {
                 "requirement_text": requirement_text,
@@ -531,3 +554,20 @@ def _requirement_values(result: ListingWorkflowResult) -> list[dict[str, str | N
             }
         )
     return values
+
+
+def _contains_exact_text(value: JsonValue | None, text: str) -> bool:
+    normalized_text = " ".join(text.split()).casefold()
+    if not normalized_text:
+        return False
+    if isinstance(value, str):
+        return " ".join(value.split()).casefold() == normalized_text
+    if isinstance(value, list):
+        return any(_contains_exact_text(item, text) for item in value)
+    if isinstance(value, dict):
+        return any(
+            " ".join(key.split()).casefold() == normalized_text
+            or _contains_exact_text(item, text)
+            for key, item in value.items()
+        )
+    return False

@@ -164,6 +164,8 @@ def build_search_workflow(
                 requirements = job_analysis.analyze(
                     description, record.get("source_reference")
                 )
+                if _requirements_include_description(requirements, description):
+                    raise ValueError("job_description_repeated_as_requirement")
             except Exception:
                 return {
                     "results": results,
@@ -323,3 +325,26 @@ def run_search_workflow(
 def _public_listing(record: Mapping[str, Any]) -> dict[str, Any]:
     """Exclude transient description/source-reference fields from persisted listing data."""
     return {key: value for key, value in record.items() if key not in {"job_description", "source_reference"}}
+
+
+def _requirements_include_description(
+    requirements: JobRequirements, job_description: str
+) -> bool:
+    """Prevent a model from labeling the entire source description as a value."""
+    normalized_description = " ".join(job_description.split()).casefold()
+    if not normalized_description:
+        return False
+
+    def contains(value: Any) -> bool:
+        if isinstance(value, str):
+            return " ".join(value.split()).casefold() == normalized_description
+        if isinstance(value, list):
+            return any(contains(item) for item in value)
+        if isinstance(value, dict):
+            return any(
+                " ".join(key.split()).casefold() == normalized_description or contains(item)
+                for key, item in value.items()
+            )
+        return False
+
+    return any(contains(criterion.value) for criterion in requirements.criteria)

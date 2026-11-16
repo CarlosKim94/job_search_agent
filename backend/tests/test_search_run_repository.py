@@ -12,6 +12,7 @@ from backend.app.candidate_matching import (
     CandidateMatchAssessment,
     CriterionAssessment,
     CriterionStatus,
+    MissingEvidenceCode,
     MatchOutcome,
 )
 from backend.app.eligibility import EligibilityAssessment, EligibilityOutcome
@@ -48,20 +49,31 @@ def result(
             criteria=[],
         )
     if status is ListingStatus.suitable:
+        if requirement == "SQL":
+            criterion = CriterionAssessment(
+                criterion_index=0,
+                category="skill",
+                provenance="explicit",
+                status=CriterionStatus.gap,
+                missing_evidence=[MissingEvidenceCode.candidate_skill_not_listed],
+                job_evidence=[RequirementEvidence(text="SQL is required.")],
+            )
+            outcome, score, uncertainty = MatchOutcome.no_match, 0.2, True
+        else:
+            criterion = CriterionAssessment(
+                criterion_index=0,
+                category="skill",
+                provenance="explicit",
+                status=CriterionStatus.supported,
+                supporting_evidence=[CandidateEvidence(field="skills", value="Python")],
+                job_evidence=[RequirementEvidence(text=f"{requirement} is required.")],
+            )
+            outcome, score, uncertainty = MatchOutcome.match, 0.9, False
         matching = CandidateMatchAssessment(
-            criteria=[
-                CriterionAssessment(
-                    criterion_index=0,
-                    category="skill",
-                    provenance="explicit",
-                    status=CriterionStatus.supported,
-                    supporting_evidence=[CandidateEvidence(field="skills", value="Python")],
-                    job_evidence=[RequirementEvidence(text="Python is required.")],
-                )
-            ],
-            outcome=MatchOutcome.match,
-            score=0.9,
-            uncertainty=False,
+            criteria=[criterion],
+            outcome=outcome,
+            score=score,
+            uncertainty=uncertainty,
         )
     return ListingWorkflowResult(
         listing={
@@ -84,7 +96,7 @@ def result(
                     category="skill",
                     value=requirement,
                     provenance="explicit",
-                    evidence=[RequirementEvidence(text="Python is required.")],
+                    evidence=[RequirementEvidence(text=f"{requirement} is required.")],
                 )
             ]
         ),
@@ -122,6 +134,20 @@ class SearchRunRepositoryContractTest(unittest.TestCase):
             [{"requirement_text": '"Python"', "category": "skill", "provenance": "explicit"}],
         )
         self.assertNotIn("evidence", requirements[0])
+
+    def test_full_description_requirement_values_are_rejected_before_database_access(self):
+        full_description = "FULL DESCRIPTION SENTINEL. " + ("Private source sentence. " * 40)
+        unsafe = result(requirement=full_description)
+        unsafe.listing["job_description"] = full_description
+        repository = PostgresSearchRunRepository(engine=None)
+        with self.assertRaisesRegex(ValueError, "full job description"):
+            repository.save_result(uuid4(), unsafe)
+
+        # Even if a caller already stripped the transient description field,
+        # oversized criterion values cannot be copied into requirement_text.
+        unsafe.listing.pop("job_description")
+        with self.assertRaisesRegex(ValueError, "safe persistence limit"):
+            repository.save_result(uuid4(), unsafe)
 
     def test_run_scoped_adapter_passes_its_run_identifier_to_repository(self):
         class RecordingRepository:
@@ -210,6 +236,10 @@ class SearchRunRepositoryPostgresTest(unittest.TestCase):
         self.repository.save_result(success_id, result())
         self.repository.finish_run(success_id, RunStatus.completed)
 
+        reanalysis_id = self.start_run({"keywords": ["SQL"], "region": "NL"})
+        self.repository.save_result(reanalysis_id, result(requirement="SQL"))
+        self.repository.finish_run(reanalysis_id, RunStatus.completed)
+
         failed_id = self.start_run({"keywords": ["Go"]})
         self.repository.finish_run(failed_id, RunStatus.failed)
         self.engine.dispose()
@@ -225,7 +255,13 @@ class SearchRunRepositoryPostgresTest(unittest.TestCase):
         self.assertEqual(successful.results[0].score, 0.9)
         self.assertEqual(successful.results[0].review_status, ReviewStatus.unreviewed)
         self.assertEqual(successful.results[0].requirements[0].requirement_text, '"Python"')
+        self.assertEqual(successful.results[0].analysis_version, 1)
+        self.assertEqual(successful.results[0].match_outcome, MatchOutcome.match)
         self.assertFalse(successful.eligibility_explanations_available)
+        newer = self.repository.get_run(reanalysis_id)
+        self.assertEqual(newer.results[0].requirements[0].requirement_text, '"SQL"')
+        self.assertEqual(newer.results[0].analysis_version, 2)
+        self.assertEqual(newer.results[0].match_outcome, MatchOutcome.no_match)
         self.assertEqual(failed.status, RunStatus.failed)
         self.assertIsNotNone(failed.completed_at)
         self.assertIsNone(self.repository.get_run(str(uuid4())))

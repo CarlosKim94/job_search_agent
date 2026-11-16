@@ -123,6 +123,8 @@ class FakeAnalysis:
         self.calls.append((description, source_reference))
         if description == self.fail_on:
             raise JobAnalysisError("provider_error")
+        if description.startswith("FULL_DESCRIPTION_SENTINEL"):
+            return requirement(description)
         if description == "excluded":
             return requirement("Berlin", "location")
         if description == "uncertain":
@@ -353,6 +355,19 @@ class SearchWorkflowTest(unittest.TestCase):
 
         self.assertEqual(result.status, RunStatus.failed)
         self.assertEqual(result.failure_reason, WorkflowFailureReason.analysis_failed)
+        self.assertNotIn(description, str(result.model_dump(mode="json")))
+
+    def test_full_description_cannot_become_a_persisted_requirement_value(self):
+        description = "FULL_DESCRIPTION_SENTINEL. " + ("Synthetic private posting text. " * 30)
+        persistence = FakePersistence()
+        result = run_search_workflow(
+            build(FakeDiscovery([discovered("full-description", description)]), persistence),
+            {},
+            profile(),
+        )
+        self.assertEqual(result.status, RunStatus.failed)
+        self.assertEqual(result.failure_reason, WorkflowFailureReason.analysis_failed)
+        self.assertEqual(persistence.calls, 0)
         self.assertNotIn(description, str(result.model_dump(mode="json")))
 
 

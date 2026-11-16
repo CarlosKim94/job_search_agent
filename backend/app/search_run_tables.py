@@ -57,6 +57,7 @@ search_run_listings = Table(
     metadata,
     Column("search_run_id", BigInteger, ForeignKey("search_runs.id", ondelete="CASCADE"), nullable=False),
     Column("job_listing_id", BigInteger, ForeignKey("job_listings.id", ondelete="CASCADE"), nullable=False),
+    Column("analysis_id", BigInteger, ForeignKey("job_analyses.id", ondelete="SET NULL")),
     Column("found_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),
     PrimaryKeyConstraint("search_run_id", "job_listing_id", name="pk_search_run_listings"),
 )
