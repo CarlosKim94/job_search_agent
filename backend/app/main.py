@@ -2,8 +2,8 @@ import os
 import json
 import math
 from collections.abc import Sequence
-from typing import Protocol
 from functools import lru_cache
+from typing import Literal, Protocol
 from uuid import uuid4
 
 import uvicorn
@@ -16,7 +16,10 @@ from backend.app.profile_models import Profile
 from backend.app.profile_store import PostgresProfileStore
 from backend.app.job_requirements import RequirementEvidence
 from backend.app.search_run_repository import (
+    ListingNotFoundError,
     PostgresSearchRunRepository,
+    PersistedSearchRun,
+    ReviewStatus,
     RunScopedPersistenceAdapter,
 )
 from backend.app.search_workflow import (
@@ -90,6 +93,55 @@ class SearchRunResponse(BaseModel):
     status: RunStatus
     results: list[ListingWorkflowResult]
     failure_reason: str | None = None
+
+
+class ReviewDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(min_length=1, max_length=100)
+    source_listing_id: str = Field(min_length=1, max_length=255)
+    status: Literal["saved", "dismissed", "manual_review"]
+
+
+class ReviewDecisionResponse(BaseModel):
+    source: str
+    source_listing_id: str
+    status: ReviewStatus
+
+
+@app.put("/review-decisions", response_model=ReviewDecisionResponse)
+def update_review_decision(
+    payload: ReviewDecisionRequest,
+    repository: PostgresSearchRunRepository = Depends(get_search_run_repository),
+) -> ReviewDecisionResponse:
+    try:
+        status = repository.update_review_status(
+            payload.source, payload.source_listing_id, payload.status
+        )
+    except ListingNotFoundError:
+        raise HTTPException(status_code=404, detail="Listing not found") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Review storage unavailable") from None
+    return ReviewDecisionResponse(
+        source=payload.source,
+        source_listing_id=payload.source_listing_id,
+        status=status,
+    )
+
+
+@app.get("/search-runs/{run_id}", response_model=PersistedSearchRun)
+def get_search_run(
+    run_id: str,
+    repository: PostgresSearchRunRepository = Depends(get_search_run_repository),
+) -> PersistedSearchRun:
+    try:
+        result = repository.get_run(run_id)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=404, detail="Search run not found") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Search-run storage unavailable") from None
+    if result is None:
+        raise HTTPException(status_code=404, detail="Search run not found")
+    return result
 
 
 MAX_SEARCH_REQUEST_BYTES = 64 * 1024
@@ -181,6 +233,29 @@ def _safe_workflow_result(result: SearchWorkflowResult) -> SearchWorkflowResult:
     return result.model_copy(update={"results": safe_results})
 
 
+def _with_current_review_statuses(
+    result: SearchWorkflowResult, repository: PostgresSearchRunRepository
+) -> SearchWorkflowResult:
+    updated = []
+    for item in result.results:
+        listing = item.listing
+        source = listing.get("source")
+        source_listing_id = listing.get("source_listing_id")
+        if not item.persisted_ref or not isinstance(source, str) or not isinstance(source_listing_id, str):
+            updated.append(item)
+            continue
+        try:
+            review_status = repository.get_review_status(source, source_listing_id)
+        except Exception:
+            review_status = None
+        updated.append(
+            item.model_copy(
+                update={"review_status": review_status.value if review_status is not None else None}
+            )
+        )
+    return result.model_copy(update={"results": updated})
+
+
 def _bound_evidence(evidence: Sequence[RequirementEvidence]) -> list[RequirementEvidence]:
     bounded = []
     for entry in evidence:
@@ -240,7 +315,7 @@ async def create_search_run(
         _try_finish_run(repository, run_id, RunStatus.failed)
         return _failed_search_response(run_id, "workflow_failed", [])
 
-    result = _safe_workflow_result(result)
+    result = _with_current_review_statuses(_safe_workflow_result(result), repository)
     if result.status is RunStatus.failed:
         _try_finish_run(repository, run_id, RunStatus.failed)
         return _failed_search_response(

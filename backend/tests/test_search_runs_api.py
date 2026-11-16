@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -34,6 +35,13 @@ from backend.app.search_workflow import (
     RunStatus,
     SearchWorkflowResult,
     WorkflowFailureReason,
+)
+from backend.app.search_run_repository import (
+    ListingNotFoundError,
+    PersistedListingResult,
+    PersistedRequirement,
+    PersistedSearchRun,
+    ReviewStatus,
 )
 
 
@@ -132,6 +140,7 @@ class MemorySearchRunRepository:
     def __init__(self):
         self.runs = {}
         self.saved = []
+        self.review_statuses = {}
 
     def create_run(self, run_id, query):
         self.runs[str(run_id)] = {"query": query, "status": "pending"}
@@ -141,7 +150,38 @@ class MemorySearchRunRepository:
 
     def save_result(self, run_id, result):
         self.saved.append((str(run_id), result))
+        key = (result.listing["source"], result.listing["source_listing_id"])
+        self.review_statuses.setdefault(key, ReviewStatus.unreviewed)
         return f"saved:{result.listing['source_listing_id']}"
+
+    def update_review_status(self, source, source_listing_id, status):
+        key = (source, source_listing_id)
+        if key not in self.review_statuses:
+            raise ListingNotFoundError("Listing not found")
+        self.review_statuses[key] = ReviewStatus(status)
+        return ReviewStatus(status)
+
+    def get_review_status(self, source, source_listing_id):
+        return self.review_statuses.get((source, source_listing_id))
+
+    def get_run(self, run_id):
+        record = self.runs.get(str(run_id))
+        if record is None:
+            return None
+        results = []
+        for saved_run_id, item in self.saved:
+            if saved_run_id != str(run_id):
+                continue
+            key = (item.listing["source"], item.listing["source_listing_id"])
+            results.append(PersistedListingResult(
+                listing={k: v for k, v in item.listing.items() if k in {"source", "source_listing_id", "original_url", "title", "company_name", "location", "published_at", "first_seen_at", "last_seen_at"}},
+                requirements=[PersistedRequirement(requirement_text=str(c.value), category=c.category.value, provenance=c.provenance) for c in item.requirements.criteria if c.value is not None],
+                match_outcome=item.matching.outcome,
+                score=item.matching.score,
+                review_status=self.review_statuses.get(key, ReviewStatus.unreviewed),
+                analysis_version=1,
+            ))
+        return PersistedSearchRun(run_id=str(run_id), query=record["query"], status=RunStatus(record["status"]), started_at=datetime.now(timezone.utc), completed_at=None, results=results)
 
     def finish_run(self, run_id, status):
         self.runs[str(run_id)]["status"] = str(status)
@@ -286,6 +326,42 @@ class SearchRunsApiTest(unittest.TestCase):
         self.assertEqual(len(self.workflow.calls), 2)
         self.assertEqual(self.repository.runs[first["run_id"]]["status"], "completed")
         self.assertEqual(self.repository.runs[second["run_id"]]["status"], "completed")
+
+    def test_review_decision_accepts_each_action_and_replaces_current_status(self):
+        self.workflow.persist_result = listing_result()
+        run = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}}).json()
+        for status in ("saved", "dismissed", "manual_review"):
+            response = self.client.put("/review-decisions", json={"source": "Synthetic", "source_listing_id": "role-1", "status": status})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"source": "Synthetic", "source_listing_id": "role-1", "status": status})
+        self.assertEqual(self.repository.get_run(run["run_id"]).results[0].review_status, ReviewStatus.manual_review)
+
+    def test_review_decision_rejects_unreviewed_and_invalid_statuses(self):
+        for status in ("unreviewed", "ignored"):
+            response = self.client.put("/review-decisions", json={"source": "Synthetic", "source_listing_id": "role-1", "status": status})
+            self.assertEqual(response.status_code, 422)
+
+    def test_review_decision_unknown_listing_returns_404_without_creating_state(self):
+        response = self.client.put("/review-decisions", json={"source": "Synthetic", "source_listing_id": "unknown", "status": "saved"})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.repository.review_statuses, {})
+
+    def test_get_existing_and_unknown_runs_includes_current_review_status(self):
+        self.workflow.persist_result = listing_result()
+        self.workflow.result = SearchWorkflowResult(status=RunStatus.completed, results=[listing_result().model_copy(update={"persisted_ref": "saved:role-1"})])
+        run_response = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}})
+        run = run_response.json()
+        self.assertEqual(run["results"][0]["review_status"], "unreviewed")
+        self.client.put("/review-decisions", json={"source": "Synthetic", "source_listing_id": "role-1", "status": "saved"})
+        next_run = self.client.post("/search-runs", json={"query": {"keywords": ["engineer"]}}).json()
+        self.assertEqual(next_run["results"][0]["review_status"], "saved")
+        response = self.client.get(f"/search-runs/{run['run_id']}")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["run_id"], run["run_id"])
+        self.assertEqual(body["results"][0]["review_status"], "saved")
+        self.assertFalse(body["eligibility_explanations_available"])
+        self.assertEqual(self.client.get("/search-runs/00000000-0000-0000-0000-000000000000").status_code, 404)
 
 
 if __name__ == "__main__":

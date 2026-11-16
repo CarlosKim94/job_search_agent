@@ -1,9 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { App, SearchResults, SearchRunState, submitSearch, type SearchSubmissionState } from "./App";
-import type { SearchRunResponse } from "./searchApi";
+import { App, filterSearchResults, LATEST_RUN_STORAGE_KEY, restoreLatestSearch, ReviewActionButtons, SearchResults, SearchRunState, submitReviewAction, submitSearch, type SearchSubmissionState, type ReviewSubmissionState } from "./App";
+import type { ReviewAction, SearchRunResponse } from "./searchApi";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 const response: SearchRunResponse = {
   run_id: "run-1", status: "completed", results: [{
@@ -45,7 +45,7 @@ describe("App", () => {
     expect(html).toContain("available for this run");
     expect(html).toContain("Original posting link unavailable.");
     expect(html).not.toContain("javascript:");
-    expect(html).not.toContain("no_match");
+    expect(html).not.toContain("Semantic match: <strong>");
   });
 
   it("renders evidence as text rather than markup", () => {
@@ -113,5 +113,77 @@ describe("App", () => {
     await submitSearch({ preventDefault: vi.fn() }, state);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(state.setLoading).not.toHaveBeenCalled();
+  });
+
+  it("exposes keyboard-operable review actions only on durable results", () => {
+    const durable: SearchRunResponse = { ...response, results: [{ ...response.results[0], persisted_ref: "Synthetic:role-1", listing: { ...response.results[0].listing, source_listing_id: "role-1" }, review_status: "unreviewed" }] };
+    const html = renderToStaticMarkup(<SearchResults response={durable} apiBaseUrl="http://localhost:8000" />);
+    expect(html).toContain("Current status: unreviewed");
+    expect(html).toContain(">Save</button>");
+    expect(html).toContain(">Dismiss</button>");
+    expect(html).toContain(">Manual review</button>");
+    const transient = renderToStaticMarkup(<SearchResults response={{ ...response, results: [{ ...response.results[0], status: "uncertain", persisted_ref: null }] }} apiBaseUrl="http://localhost:8000" />);
+    expect(transient).not.toContain("Manual review</button>");
+    expect(transient).toContain("cannot be recovered after reload");
+  });
+
+  it("confirms each review action only after the API response and preserves status on failure", async () => {
+    for (const action of ["saved", "dismissed", "manual_review"] as const satisfies readonly ReviewAction[]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ source: "Synthetic", source_listing_id: "role-1", status: action }), { status: 200 })));
+      const setStatus = vi.fn();
+      const state: ReviewSubmissionState = { apiBaseUrl: "http://localhost:8000", source: "Synthetic", sourceListingId: "role-1", action, setPending: vi.fn(), setStatus, setError: vi.fn() };
+      await submitReviewAction(state);
+      expect(fetch).toHaveBeenCalledWith("http://localhost:8000/review-decisions", expect.objectContaining({ method: "PUT", body: JSON.stringify({ source: "Synthetic", source_listing_id: "role-1", status: action }) }));
+      expect(setStatus).toHaveBeenCalledWith(action);
+    }
+    const retryFetch = vi.fn()
+      .mockRejectedValueOnce(new Error("private server details"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ source: "Synthetic", source_listing_id: "role-1", status: "saved" }), { status: 200 }));
+    vi.stubGlobal("fetch", retryFetch);
+    const setStatus = vi.fn();
+    const setError = vi.fn();
+    const failedState: ReviewSubmissionState = { apiBaseUrl: "http://localhost:8000", source: "Synthetic", sourceListingId: "role-1", action: "saved", setPending: vi.fn(), setStatus, setError };
+    await submitReviewAction(failedState);
+    expect(setStatus).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledWith("Could not update review status. Please try again.");
+    await submitReviewAction(failedState);
+    expect(setStatus).toHaveBeenCalledWith("saved");
+    expect(setError).toHaveBeenLastCalledWith(null);
+  });
+
+  it("disables every review action while that listing update is pending", () => {
+    const html = renderToStaticMarkup(<ReviewActionButtons pending onAction={vi.fn()} />);
+    expect((html.match(/disabled=""/g) ?? [])).toHaveLength(3);
+  });
+
+  it("filters semantic outcomes and normalized locations with intersection and clearable dimensions", () => {
+    const results: SearchRunResponse["results"] = [
+      { listing: { title: "A", location: "  Amsterdam   North " }, status: "suitable", matching: { outcome: "match" } },
+      { listing: { title: "B", location: "Amsterdam North" }, status: "suitable", matching: { outcome: "no_match" } },
+      { listing: { title: "C" }, status: "excluded" },
+      { listing: { title: "D", location: "Rotterdam" }, status: "suitable", matching: { outcome: "partial_match" } },
+    ];
+    expect(filterSearchResults(results, "match", "amsterdam north").map((item) => item.listing?.title)).toEqual(["A"]);
+    expect(filterSearchResults(results, "not_assessed", "location_unavailable").map((item) => item.listing?.title)).toEqual(["C"]);
+    expect(filterSearchResults(results, "all", "amsterdam north")).toHaveLength(2);
+    expect(filterSearchResults(results, "unknown", "all")).toHaveLength(0);
+    expect(filterSearchResults(results, "all", "all")).toHaveLength(4);
+  });
+
+  it("restores the UUID-only session run with current review status and clears invalid identifiers", async () => {
+    const runId = "123e4567-e89b-42d3-a456-426614174000";
+    const values = new Map<string, string>([[LATEST_RUN_STORAGE_KEY, runId]]);
+    const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value), removeItem: (key: string) => { values.delete(key); } };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      run_id: runId, status: "completed", eligibility_explanations_available: false,
+      results: [{ listing: { source: "Synthetic", source_listing_id: "role-1", title: "Role" }, requirements: [], match_outcome: "match", score: 0.8, review_status: "saved" }],
+    }), { status: 200 })));
+    const restored = await restoreLatestSearch("http://localhost:8000", storage);
+    expect(fetch).toHaveBeenCalledWith(`http://localhost:8000/search-runs/${runId}`, expect.objectContaining({ method: "GET" }));
+    expect(restored?.results[0].review_status).toBe("saved");
+    expect(restored?.results[0].persisted_ref).toBe("durable");
+    values.set(LATEST_RUN_STORAGE_KEY, "not-a-public-uuid");
+    expect(await restoreLatestSearch("http://localhost:8000", storage)).toBeNull();
+    expect(values.has(LATEST_RUN_STORAGE_KEY)).toBe(false);
   });
 });

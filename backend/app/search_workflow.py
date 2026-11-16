@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from enum import StrEnum
-from typing import Any, Protocol, TypedDict
+from typing import Any, Literal, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
@@ -67,6 +67,7 @@ class ListingWorkflowResult(BaseModel):
     eligibility: EligibilityAssessment
     matching: CandidateMatchAssessment | None = None
     persisted_ref: str | None = None
+    review_status: Literal["unreviewed", "saved", "dismissed", "manual_review"] | None = None
 
 
 class SearchWorkflowResult(BaseModel):
