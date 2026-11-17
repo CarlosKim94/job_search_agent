@@ -14,6 +14,8 @@ from backend.app.main import (
     get_search_run_repository,
     get_search_workflow,
 )
+from backend.app.eligibility import EligibilityAssessment, EligibilityOutcome
+from backend.app.job_requirements import JobRequirement, JobRequirements, RequirementEvidence
 from backend.app.profile_models import Profile
 from backend.app.search_workflow import build_search_workflow
 
@@ -54,15 +56,52 @@ class Discovery:
     def search(self, _query):
         if self.error:
             raise RuntimeError(self.error)
-        return []
+        return [
+            {
+                "source": "Synthetic",
+                "source_listing_id": "LISTING_ID_SECRET_MARKER",
+                "title": "TITLE_SECRET_MARKER",
+                "company_name": "COMPANY_SECRET_MARKER",
+                "location": "LOCATION_SECRET_MARKER",
+                "original_url": "https://example.test/ORIGINAL_URL_SECRET_MARKER",
+                "published_at": None,
+                "first_seen_at": "2026-11-17T12:00:00Z",
+                "last_seen_at": "2026-11-17T12:00:00Z",
+                "job_description": "FULL_JOB_DESCRIPTION_SECRET_MARKER",
+                "source_reference": "SOURCE_REFERENCE_SECRET_MARKER",
+            }
+        ]
+
+
+class FakeAnalysis:
+    def analyze(self, _description, _source_reference=None):
+        return JobRequirements(
+            criteria=[
+                JobRequirement(
+                    category="role",
+                    value="Engineer",
+                    provenance="explicit",
+                    evidence=[RequirementEvidence(text="EVIDENCE_SECRET_MARKER")],
+                )
+            ]
+        )
+
+
+def exclude_listing(_profile, _requirements):
+    return EligibilityAssessment(
+        outcome=EligibilityOutcome.excluded,
+        criteria=[],
+        reasons=["Synthetic hard exclusion."],
+    )
 
 
 def workflow(error=None):
     return build_search_workflow(
         discovery=Discovery(error),
         persistence=object(),
-        job_analysis=object(),
+        job_analysis=FakeAnalysis(),
         candidate_matching=object(),
+        eligibility=exclude_listing,
     )
 
 
@@ -104,6 +143,8 @@ class ObservabilityTest(unittest.TestCase):
         records = [json.loads(line) for line in output.getvalue().splitlines()]
         readiness = next(item for item in records if item["event"] == "readiness.checked")
         self.assertEqual(readiness["failure_category"], "database_unavailable")
+        self.assertEqual(readiness["route"], "/health")
+        self.assertEqual(readiness["method"], "GET")
         self.assertNotIn("CONNECTION_STRING_SECRET_MARKER", output.getvalue())
 
     def test_unexpected_exception_is_safe_and_has_completion_event(self):
@@ -160,8 +201,18 @@ class ObservabilityTest(unittest.TestCase):
                 "QUERY_SECRET_MARKER",
                 "URL_QUERY_SECRET_MARKER",
                 "EXCEPTION_SECRET_MARKER",
+                "LISTING_ID_SECRET_MARKER",
+                "TITLE_SECRET_MARKER",
+                "COMPANY_SECRET_MARKER",
+                "LOCATION_SECRET_MARKER",
+                "ORIGINAL_URL_SECRET_MARKER",
+                "FULL_JOB_DESCRIPTION_SECRET_MARKER",
+                "SOURCE_REFERENCE_SECRET_MARKER",
+                "EVIDENCE_SECRET_MARKER",
             ):
                 self.assertNotIn(marker, serialized)
+                for event_line in serialized.splitlines():
+                    self.assertNotIn(marker, event_line)
             allowed = {
                 "timestamp", "event", "trace_id", "route", "method", "status",
                 "duration_ms", "outcome", "run_status", "failure_category", "run_id", "stage",

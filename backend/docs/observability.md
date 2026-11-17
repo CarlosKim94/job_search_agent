@@ -18,6 +18,8 @@ The allowlisted event names are:
 
 Every event includes an ISO-8601 UTC timestamp, trace ID, templated route, method, status (null before an HTTP response exists), duration, outcome, terminal/current run status, safe failure category, run ID when generated, and stage when applicable. Uvicorn access logging is disabled so request paths, query strings, and framework request details cannot bypass this event schema.
 
+The readiness event is emitted for the fixed `GET /health` route; it uses that route template and method even though it is emitted before the request-completion middleware runs.
+
 Synthetic success example:
 
 ```json

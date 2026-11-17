@@ -136,6 +136,7 @@ def get_health_service() -> HealthService:
 
 @app.get("/health")
 def health(request: Request, service: HealthService = Depends(get_health_service)) -> dict[str, str]:
+    bind_route("/health")
     checker = getattr(service, "check_status", None)
     if checker is None:
         healthy = service.is_healthy()
