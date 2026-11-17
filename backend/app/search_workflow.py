@@ -15,6 +15,7 @@ from backend.app.job_analysis import JobAnalysisError, JobAnalysisService
 from backend.app.job_requirements import JobRequirements
 from backend.app.listing_normalizer import normalize_and_deduplicate_listings
 from backend.app.profile_models import Profile
+from backend.app.observability import elapsed_ms, emit_event, start_timer
 
 MAX_ADAPTER_ATTEMPTS = 2
 
@@ -105,6 +106,37 @@ def build_search_workflow(
     eligibility: Callable[[Profile, JobRequirements], EligibilityAssessment] = assess_eligibility,
 ):
     """Build a graph using injected ports; it performs no I/O itself."""
+
+    def instrument(stage: str, function: Callable[[SearchWorkflowState], dict[str, Any]]):
+        def wrapped(state: SearchWorkflowState) -> dict[str, Any]:
+            started = start_timer()
+            try:
+                update = function(state)
+            except Exception:
+                emit_event(
+                    "workflow.stage",
+                    duration_ms=elapsed_ms(started),
+                    outcome="failed",
+                    run_status="failed",
+                    failure="internal_error",
+                    stage=stage,
+                )
+                raise
+            reason = update.get("failure_reason")
+            failure = reason.value if isinstance(reason, WorkflowFailureReason) else None
+            stage_status = update.get("status", state.get("status", RunStatus.running))
+            run_status = stage_status.value if isinstance(stage_status, RunStatus) else "running"
+            emit_event(
+                "workflow.stage",
+                duration_ms=elapsed_ms(started),
+                outcome="failed" if run_status == "failed" else "succeeded",
+                run_status=run_status,
+                failure=failure,
+                stage=stage,
+            )
+            return update
+
+        return wrapped
 
     def initialize(state: SearchWorkflowState) -> dict[str, Any]:
         profile = Profile.model_validate(state["profile"].model_dump(mode="python"))
@@ -289,12 +321,12 @@ def build_search_workflow(
         return "finalize"
 
     graph = StateGraph(SearchWorkflowState)
-    graph.add_node("initialize", initialize)
-    graph.add_node("discover", discover)
-    graph.add_node("normalize", normalize)
-    graph.add_node("process", process)
-    graph.add_node("persist", persist)
-    graph.add_node("finalize", finalize)
+    graph.add_node("initialize", instrument("initialize", initialize))
+    graph.add_node("discover", instrument("discover", discover))
+    graph.add_node("normalize", instrument("normalize", normalize))
+    graph.add_node("process", instrument("process", process))
+    graph.add_node("persist", instrument("persist", persist))
+    graph.add_node("finalize", instrument("finalize", finalize))
     graph.add_edge(START, "initialize")
     graph.add_edge("initialize", "discover")
     graph.add_conditional_edges("discover", route_after_discovery)

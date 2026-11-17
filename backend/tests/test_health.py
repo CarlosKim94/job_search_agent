@@ -68,6 +68,11 @@ class HealthEndpointTest(unittest.TestCase):
 
         self.assertTrue(HealthService(engine, "head-1").is_healthy())
         self.assertFalse(HealthService(engine, "head-2").is_healthy())
+        self.assertEqual(HealthService(engine, "head-1").check_status(), (True, None))
+        self.assertEqual(
+            HealthService(engine, "head-2").check_status(),
+            (False, "migration_not_current"),
+        )
         engine.dispose()
 
     def test_configured_frontend_origin_can_preflight_api_calls(self) -> None:

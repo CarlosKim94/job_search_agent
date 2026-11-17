@@ -44,12 +44,17 @@ class HealthService:
             # Readiness diagnostics must never echo credentials or connection details.
             return cls()
 
-    def is_healthy(self) -> bool:
+    def check_status(self) -> tuple[bool, str | None]:
         if self.engine is None or self.expected_revision is None:
-            return False
+            return False, "readiness_unconfigured"
         try:
             with self.engine.connect() as connection:
                 actual_revision = MigrationContext.configure(connection).get_current_revision()
-            return actual_revision == self.expected_revision
+            if actual_revision != self.expected_revision:
+                return False, "migration_not_current"
+            return True, None
         except Exception:
-            return False
+            return False, "database_unavailable"
+
+    def is_healthy(self) -> bool:
+        return self.check_status()[0]
