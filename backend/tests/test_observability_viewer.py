@@ -165,6 +165,25 @@ class ObservabilityViewerTest(unittest.TestCase):
             self.assertEqual(main(["--trace-id", trace_id]), 0)
         self.assertIn(f"trace={trace_id}", output.getvalue())
 
+    def test_keyboard_interrupt_flushes_summary_for_events_already_seen(self):
+        trace_id = str(uuid4())
+        encoded = json.dumps(event(trace_id)) + "\n"
+
+        class InterruptAfterFirstLine(io.StringIO):
+            calls = 0
+
+            def readline(self, size=-1):
+                self.calls += 1
+                if self.calls == 1:
+                    return super().readline(size)
+                raise KeyboardInterrupt
+
+        output = io.StringIO()
+        run_viewer(InterruptAfterFirstLine(encoded), output)
+        rendered = output.getvalue()
+        self.assertIn(f"EVENT ", rendered)
+        self.assertIn(f"SUMMARY trace_id={trace_id}", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

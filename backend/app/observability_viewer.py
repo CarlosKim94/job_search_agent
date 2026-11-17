@@ -167,69 +167,74 @@ def run_viewer(
     alert_id_set: set[str] = set()
     ignored_count = 0
 
-    for line in _lines(stream):
-        if line is None:
-            ignored_count = min(ignored_count + 1, 2_147_483_647)
-            continue
-        try:
-            parsed = json.loads(line)
-        except (json.JSONDecodeError, ValueError, RecursionError):
-            ignored_count = min(ignored_count + 1, 2_147_483_647)
-            continue
-        event = sanitize_event(parsed)
-        if event is None:
-            ignored_count = min(ignored_count + 1, 2_147_483_647)
-            continue
-        if trace_filter is not None and event["trace_id"] != trace_filter:
-            continue
+    try:
+        for line in _lines(stream):
+            if line is None:
+                ignored_count = min(ignored_count + 1, 2_147_483_647)
+                continue
+            try:
+                parsed = json.loads(line)
+            except (json.JSONDecodeError, ValueError, RecursionError):
+                ignored_count = min(ignored_count + 1, 2_147_483_647)
+                continue
+            event = sanitize_event(parsed)
+            if event is None:
+                ignored_count = min(ignored_count + 1, 2_147_483_647)
+                continue
+            if trace_filter is not None and event["trace_id"] != trace_filter:
+                continue
 
-        trace_id = str(event["trace_id"])
-        run_id = event["run_id"]
-        key = f"trace:{trace_id}" if trace_id else f"run:{run_id}"
-        group = groups.get(key)
-        if group is None:
-            group = {
-                "trace_id": trace_id,
-                "run_id": run_id,
-                "events": 0,
-                "stages": set(),
-                "status": None,
-                "run_status": None,
-                "failure_category": None,
-            }
-            groups[key] = group
-            if len(groups) > max_groups:
-                groups.popitem(last=False)
-        groups.move_to_end(key)
-        group["events"] = min(group["events"] + 1, 2_147_483_647)
-        if run_id is not None:
-            group["run_id"] = run_id
-        if event["stage"] is not None:
-            group["stages"].add(event["stage"])
-        if event["status"] is not None:
-            group["status"] = event["status"]
-        if event["run_status"] is not None:
-            group["run_status"] = event["run_status"]
-        if event["failure_category"] is not None:
-            group["failure_category"] = event["failure_category"]
+            trace_id = str(event["trace_id"])
+            run_id = event["run_id"]
+            key = f"trace:{trace_id}" if trace_id else f"run:{run_id}"
+            group = groups.get(key)
+            if group is None:
+                group = {
+                    "trace_id": trace_id,
+                    "run_id": run_id,
+                    "events": 0,
+                    "stages": set(),
+                    "status": None,
+                    "run_status": None,
+                    "failure_category": None,
+                }
+                groups[key] = group
+                if len(groups) > max_groups:
+                    groups.popitem(last=False)
+            groups.move_to_end(key)
+            group["events"] = min(group["events"] + 1, 2_147_483_647)
+            if run_id is not None:
+                group["run_id"] = run_id
+            if event["stage"] is not None:
+                group["stages"].add(event["stage"])
+            if event["status"] is not None:
+                group["status"] = event["status"]
+            if event["run_status"] is not None:
+                group["run_status"] = event["run_status"]
+            if event["failure_category"] is not None:
+                group["failure_category"] = event["failure_category"]
 
-        output.write(_display(event) + "\n")
-        alert = _alert(event)
-        if alert is not None:
-            alert_key = str(event["trace_id"])
-            if alert_key not in alert_id_set:
-                if len(alert_ids) == alert_ids.maxlen:
-                    expired = alert_ids.popleft()
-                    alert_id_set.discard(expired)
-                alert_ids.append(alert_key)
-                alert_id_set.add(alert_key)
-                output.write(alert + "\n")
-                output.write(
-                    "NEXT inspect workflow events for this trace; "
-                    "for database_unavailable check local GET /health; "
-                    "otherwise inspect the matching failure category before deciding on a manual retry.\n"
-                )
-        output.flush()
+            output.write(_display(event) + "\n")
+            alert = _alert(event)
+            if alert is not None:
+                alert_key = str(event["trace_id"])
+                if alert_key not in alert_id_set:
+                    if len(alert_ids) == alert_ids.maxlen:
+                        expired = alert_ids.popleft()
+                        alert_id_set.discard(expired)
+                    alert_ids.append(alert_key)
+                    alert_id_set.add(alert_key)
+                    output.write(alert + "\n")
+                    output.write(
+                        "NEXT inspect workflow events for this trace; "
+                        "for database_unavailable check local GET /health; "
+                        "otherwise inspect the matching failure category before deciding on a manual retry.\n"
+                    )
+            output.flush()
+    except KeyboardInterrupt:
+        # Ctrl+C ends a live log stream; retain and print only the bounded,
+        # allowlisted summary accumulated so far.
+        pass
 
     for group in groups.values():
         output.write(_summary(group) + "\n")
