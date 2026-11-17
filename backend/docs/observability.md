@@ -45,3 +45,26 @@ Synthetic failure example:
 Events are constructed from an explicit field allowlist. They never include request query strings/bodies, keywords, listing IDs/titles/companies/locations, profile fields, CV/contact information, descriptions, prompts/responses, evidence text, credentials, cookies, authorization headers, exception messages, or stack traces. Route names, stage names, HTTP methods, outcomes, and failure categories are bounded. Unexpected exceptions are converted to a generic response and `internal_error` event; logs do not contain raw exception detail.
 
 Keep this stream local and treat it as operational metadata. Do not redirect it to cloud logging or install an exporter without a separate owner decision. This opt-in local feature does not authorize external telemetry or change the application's local-development boundary.
+
+## Local JSONL viewer and failed-search alert
+
+The stdlib-only viewer runs on demand in a second local terminal. It reads stdin, prints a safe summary of each recognized event, groups recent summaries by trace ID/run ID, and does not write files or send data anywhere. The event viewer uses only the #25 field allowlist; unknown keys and raw input lines are never printed.
+
+1. Set `APP_OBSERVABILITY_ENABLED=1` in the root `.env`, then apply it by creating/recreating the API with `docker compose up -d --force-recreate api`. The viewer cannot recover events from before telemetry was enabled.
+2. Stream recent API events from the local Compose log into the viewer:
+
+   ```sh
+   docker compose logs --no-color --no-log-prefix --since 15m api | backend/.venv/bin/python -m backend.app.observability_viewer
+   ```
+
+3. Find a successful and a failed `SUMMARY` row in the output. Copy either summary's `trace_id`, then inspect only that request and its workflow events:
+
+   ```sh
+   docker compose logs --no-color --no-log-prefix --since 15m api | backend/.venv/bin/python -m backend.app.observability_viewer --trace-id 8f3a6e87-f816-4cee-9772-a75efdd25c21
+   ```
+
+   Replace the synthetic UUID with the trace ID from your local output. For a live stream, add `--follow` to `docker compose logs`; Ctrl+C ends the viewer and prints its current bounded summaries.
+
+The viewer emits one local alert for each unique recent `POST /search-runs` completion whose HTTP status is 5xx or whose run status is `failed`. A 4xx validation/not-found response is displayed but does not alert. The alert contains only trace ID, run ID if present, status, and the safe failure category. Its next step is bounded: inspect workflow events for that trace; if the category is `database_unavailable`, check local `GET /health`; otherwise inspect the matching application failure category before deciding whether a manual retry is appropriate. The viewer never retries a search.
+
+Alert state exists only in viewer memory. Duplicate completion events with one of the most recent 512 alerted trace IDs are suppressed; the deduplication set and grouped summaries are finite and reset when the process exits. Acknowledgment means recording the trace ID in your local investigation notes and then clearing/restarting the viewer or choosing a newer log window. No source event is modified, persisted by the viewer, or transmitted. Input lines are capped at 65,536 characters; malformed, oversized, non-event and unrecognized lines are omitted and counted without echoing their contents. The default retains at most 128 recent trace groups (`--max-groups`, bounded to 1–1000). The default Compose startup remains exactly PostgreSQL, API, and frontend; the viewer is a developer-invoked process only.
