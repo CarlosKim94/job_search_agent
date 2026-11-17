@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.engine import URL
 
-from backend.app.main import Profile
+from backend.app.profile_models import Profile
 from backend.app.profile_table import candidate_profile
 
 

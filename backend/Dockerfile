@@ -12,4 +12,4 @@ COPY backend/ /app/backend/
 
 ENV PATH="/app/backend/.venv/bin:${PATH}"
 EXPOSE 8000
-CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && exec python -m backend.app.main"]
+CMD ["sh", "-c", "alembic -c backend/alembic.ini upgrade head && exec uvicorn backend.app.main:app --host ${API_HOST:-0.0.0.0} --port ${API_PORT:-8000}"]
