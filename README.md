@@ -4,6 +4,31 @@ Minimal backend and frontend scaffold. The application will help a job seeker
 find listings and review explainable recommendations; it will not apply to jobs
 or contact employers automatically.
 
+## Continuous integration
+
+GitHub Actions runs on pull requests targeting `main` and on pushes to `main`.
+The workflow is [`.github/workflows/ci.yml`](.github/workflows/ci.yml); each
+third-party action is pinned to an immutable commit SHA. Its visible checks are:
+
+- Backend dependencies install with `uv sync --project backend --locked`, then
+  `uv run --project backend --locked python -m unittest discover -s backend/tests`
+  runs on Python 3.13.
+- Frontend dependencies install with `npm ci --prefix frontend`, followed by
+  `npm test --prefix frontend` and `npm run build --prefix frontend` as separate
+  steps on Node.js 24.
+- `docker compose config --quiet` validates Compose syntax and interpolation
+  using a synthetic password value; CI does not build or start containers.
+
+The standard backend job sets `RUN_PROFILE_DB_TESTS=0` and
+`RUN_SEARCH_RUN_DB_TESTS=0`. PostgreSQL integration tests are intentionally
+skipped; run them separately only against an explicitly configured disposable
+database whose name ends in `_test`. CI does not configure PostgreSQL, OpenAI, or
+job-source credentials and does not make paid-model or live-source calls.
+
+To inspect a failed check, open the pull request's **Checks** tab (or the
+repository's **Actions** tab), select the failed workflow run and job, then open
+the red step to view its log.
+
 ## Run the checks
 
 Backend (Python 3.13):
