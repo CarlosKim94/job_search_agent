@@ -24,6 +24,14 @@ export interface SearchResult {
 export type ReviewStatus = "unreviewed" | "saved" | "dismissed" | "manual_review";
 export type ReviewAction = Exclude<ReviewStatus, "unreviewed">;
 
+export interface CandidateProfile {
+  skills: string[];
+  experience_years: number;
+  languages: { language: string; proficiency: "native" | "A1" | "A2" | "B1" | "B2" | "C1" | "C2" }[];
+  preferred_locations: string[];
+  work_arrangement: "remote" | "hybrid" | "on_site" | "any";
+}
+
 export interface RetrievedSearchRun {
   run_id: string;
   status: string;
@@ -88,6 +96,26 @@ export async function getSearchRun(apiBaseUrl: string, runId: string): Promise<R
   return requestJson<RetrievedSearchRun>(`${apiBaseUrl.replace(/\/+$/, "")}/search-runs/${encodeURIComponent(runId)}`, { method: "GET" });
 }
 
+export async function getProfile(apiBaseUrl: string): Promise<CandidateProfile | null> {
+  const url = `${apiBaseUrl.replace(/\/+$/, "")}/profile`;
+  let response: Response;
+  try {
+    response = await fetch(url, { method: "GET" });
+  } catch {
+    throw new Error("profile_request_failed");
+  }
+  if (response.status === 404) return null;
+  return parseResponse<CandidateProfile>(response, "profile_request_failed", "profile_response_invalid");
+}
+
+export async function putProfile(apiBaseUrl: string, profile: CandidateProfile): Promise<CandidateProfile> {
+  return requestJson<CandidateProfile>(`${apiBaseUrl.replace(/\/+$/, "")}/profile`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  });
+}
+
 export async function putReviewDecision(apiBaseUrl: string, source: string, sourceListingId: string, status: ReviewAction): Promise<{ source: string; source_listing_id: string; status: ReviewStatus }> {
   return requestJson(`${apiBaseUrl.replace(/\/+$/, "")}/review-decisions`, {
     method: "PUT",
@@ -103,12 +131,16 @@ async function requestJson<T>(url: string, init: RequestInit): Promise<T> {
   } catch {
     throw new Error("request_failed");
   }
+  return parseResponse<T>(response, "request_failed", "response_invalid");
+}
+
+async function parseResponse<T>(response: Response, requestError: string, responseError: string): Promise<T> {
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    throw new Error("response_invalid");
+    throw new Error(responseError);
   }
-  if (!response.ok || !body || typeof body !== "object") throw new Error("request_failed");
+  if (!response.ok || !body || typeof body !== "object") throw new Error(requestError);
   return body as T;
 }

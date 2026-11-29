@@ -1,5 +1,7 @@
 .PHONY: install backend-install frontend-install dev backend frontend test test-backend test-frontend build
 
+VITE_API_BASE_URL ?= http://localhost:8000
+
 # Install dependencies once from the repository root.
 install: backend-install frontend-install
 
@@ -17,7 +19,7 @@ backend:
 	uv run --project backend python -m backend.app.main
 
 frontend:
-	npm run dev --prefix frontend
+	VITE_API_BASE_URL="$(VITE_API_BASE_URL)" npm run dev --prefix frontend
 
 test: test-backend test-frontend
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { getSearchRun, isPublicRunId, postSearchRun, putReviewDecision, type ReviewAction, type ReviewStatus, type SearchRunResponse } from "./searchApi";
+import { getProfile, getSearchRun, isPublicRunId, postSearchRun, putProfile, putReviewDecision, type ReviewAction, type ReviewStatus, type SearchRunResponse } from "./searchApi";
 
 export const LATEST_RUN_STORAGE_KEY = "job-search-agent-latest-run";
 
@@ -18,7 +18,7 @@ export async function restoreLatestSearch(apiBaseUrl: string, storage: Pick<Stor
       status: run.status,
       results: run.results.map((result) => ({
         listing: result.listing,
-        status: "suitable",
+        status: result.match_outcome === "unknown" ? "uncertain" : "suitable",
         requirements: { criteria: result.requirements.map((requirement) => ({ category: requirement.category ?? undefined, value: requirement.requirement_text, provenance: requirement.provenance, evidence: [] })) },
         matching: { outcome: result.match_outcome, score: result.score, uncertainty: result.match_outcome === "unknown", criteria: [] },
         persisted_ref: "durable",
@@ -173,6 +173,7 @@ export function SearchResults({ response, apiBaseUrl = "" }: { response: SearchR
               {(text(listing.company_name) ?? text(listing.company)) && <p>Company: {text(listing.company_name) ?? text(listing.company)}</p>}
               {text(listing.location) && <p>Location: {text(listing.location)}</p>}
               {text(listing.source) && <p>Source: {text(listing.source)}</p>}
+              {listing.sample_data === true && <p>Demo sample only; this is not a real vacancy.</p>}
               {postingUrl ? <p><a href={postingUrl} target="_blank" rel="noopener noreferrer">View original posting</a></p> : <p>Original posting link unavailable.</p>}
               <p>Workflow status: <strong>{result.status}</strong></p>
               {match ? <p>Semantic match: <strong>{match.outcome}</strong>{match.score != null ? ` · Score: ${match.score}` : ""}</p> : result.status === "excluded" ? <p>Semantic match: not assessed (eligibility exclusion).</p> : <p>Semantic match: unavailable.</p>}
@@ -352,12 +353,7 @@ export function App() {
     let active = true;
     setProfileLoading(true);
     setProfileError(null);
-    void fetch(`${apiBaseUrl.replace(/\/+$/, "")}/profile`)
-      .then(async (result) => {
-        if (result.status === 404) return null;
-        if (!result.ok) throw new Error("profile_load_failed");
-        return result.json() as Promise<unknown>;
-      })
+    void getProfile(apiBaseUrl)
       .then((value) => {
         if (!active) return;
         if (value) {
@@ -395,13 +391,7 @@ export function App() {
     setProfileError(null);
     setProfileNotice("");
     try {
-      const result = await fetch(`${apiBaseUrl.replace(/\/+$/, "")}/profile`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!result.ok) throw new Error("profile_save_failed");
-      const saved = await result.json() as unknown;
+      const saved = await putProfile(apiBaseUrl, payload);
       setProfile((current) => profileFromApi(saved, current));
       try {
         window.localStorage.setItem(PROFILE_META_KEY, JSON.stringify({ name: profile.name, headline: profile.headline, languagePolicy: profile.languagePolicy }));
