@@ -6,33 +6,29 @@ info:
     Contract for the local React frontend and FastAPI backend. The frontend calls
     GET/PUT /profile, POST /search-runs, GET /search-runs/{run_id}, and PUT
     /review-decisions. None of these endpoints requires authentication. The
-    backend is intended for local use; no public deployment is configured.
+    backend is intended for local use; no public deployment is configured. The
+    current backend stores data in process memory and includes synthetic sample
+    listings for local UI development. All state resets when it restarts.
 security: []
 paths:
   /health:
     get:
       summary: Check local backend readiness
       operationId: health_health_get
-      description: Backend readiness endpoint. The current frontend API client does not call it.
+      description: Confirms the local backend process is responding. No database is required.
       security: []
       responses:
         '200':
-          description: Backend and database are ready.
+          description: Backend is responding.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
-        '503':
-          description: The backend or database is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /profile:
     get:
       summary: Get candidate profile
       operationId: get_profile_profile_get
-      description: Returns the saved profile used by the search workflow. No authentication required.
+      description: Returns the saved profile, if one exists. Profile state is held in process memory. No authentication required.
       security: []
       responses:
         '200':
@@ -47,16 +43,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Profile storage is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
     put:
       summary: Save candidate profile
       operationId: put_profile_profile_put
-      description: Replaces the saved candidate profile. No authentication required.
+      description: Replaces the saved candidate profile in process memory. No authentication required.
       security: []
       requestBody:
         content:
@@ -77,17 +67,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-        '503':
-          description: Profile storage is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /review-decisions:
     put:
       summary: Save a listing review decision
       operationId: update_review_decision_review_decisions_put
-      description: Updates the review status for a persisted listing. No authentication required.
+      description: Updates the review status for a seeded listing in process memory. No authentication required.
       security: []
       requestBody:
         content:
@@ -114,17 +98,11 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Review storage is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /search-runs/{run_id}:
     get:
       summary: Retrieve a persisted search run
       operationId: get_search_run_search_runs__run_id__get
-      description: Returns saved results for a UUID search-run identifier. No authentication required.
+      description: Returns saved results for a search run held in process memory. No authentication required.
       security: []
       parameters:
       - name: run_id
@@ -147,20 +125,15 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-        '503':
-          description: Search-run storage is unavailable.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
   /search-runs:
     post:
       summary: Run a job search
       operationId: create_search_run_search_runs_post
       description: >-
-        Runs a synchronous search using the saved profile. The current frontend
-        always sends keywords and region; region is an empty string when no
-        location was entered. No authentication required.
+        Searches the local synthetic demo listings synchronously. Results are
+        explicitly labeled as sample data and do not represent real vacancies.
+        The current frontend always sends keywords and region; region is an empty
+        string when no location was entered. No authentication required.
       security: []
       requestBody:
         required: true
@@ -184,24 +157,6 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: The request body is invalid.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '404':
-          description: No candidate profile has been saved.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '502':
-          description: The workflow failed with a safe failure reason.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SearchRunResponse'
-        '503':
-          description: The search workflow or storage is unavailable.
           content:
             application/json:
               schema:
