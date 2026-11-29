@@ -1,0 +1,819 @@
+openapi: 3.1.0
+info:
+  title: Personal AI Job Search Agent API
+  version: 0.1.0
+  description: Contract for the local React frontend and FastAPI backend. Search keywords
+    and optional region follow the Arbeitnow client contract. This API is intended
+    for local use; no public deployment is configured.
+paths:
+  /health:
+    get:
+      summary: Health
+      operationId: health_health_get
+      responses:
+        '200':
+          description: Backend and database are ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: The backend or database is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /profile:
+    get:
+      summary: Get Profile
+      operationId: get_profile_profile_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '404':
+          description: No candidate profile has been saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Profile storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      summary: Put Profile
+      operationId: put_profile_profile_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Profile'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '503':
+          description: Profile storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /review-decisions:
+    put:
+      summary: Update Review Decision
+      operationId: update_review_decision_review_decisions_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewDecisionRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDecisionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '404':
+          description: The source listing does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Review storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /search-runs/{run_id}:
+    get:
+      summary: Get Search Run
+      operationId: get_search_run_search_runs__run_id__get
+      parameters:
+      - name: run_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Run Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersistedSearchRun'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '404':
+          description: The search run does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Search-run storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /search-runs:
+    post:
+      summary: Create Search Run
+      operationId: create_search_run_search_runs_post
+      responses:
+        '200':
+          description: The synchronous search completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchRunResponse'
+        '413':
+          description: The request body exceeds 64 KiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: The request body is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '502':
+          description: The workflow failed with a safe failure reason.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchRunResponse'
+        '503':
+          description: The search workflow or storage is unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+      requestBody:
+        required: true
+        description: JSON request body limited to 64 KiB.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SearchRunRequest'
+components:
+  schemas:
+    CandidateEvidence:
+      properties:
+        field:
+          type: string
+          enum:
+          - skills
+          - experience_years
+          title: Field
+        value:
+          $ref: '#/components/schemas/JsonValue'
+      additionalProperties: false
+      type: object
+      required:
+      - field
+      - value
+      title: CandidateEvidence
+    CandidateMatchAssessment:
+      properties:
+        criteria:
+          items:
+            $ref: '#/components/schemas/CriterionAssessment'
+          type: array
+          title: Criteria
+        outcome:
+          $ref: '#/components/schemas/MatchOutcome'
+        score:
+          anyOf:
+          - type: number
+            maximum: 1.0
+            minimum: 0.0
+          - type: 'null'
+          title: Score
+          description: Semantic fit estimate from 0 (low) to 1 (high); not a probability.
+        uncertainty:
+          type: boolean
+          title: Uncertainty
+      additionalProperties: false
+      type: object
+      required:
+      - criteria
+      - outcome
+      - uncertainty
+      title: CandidateMatchAssessment
+    CriterionAssessment:
+      properties:
+        criterion_index:
+          type: integer
+          minimum: 0.0
+          title: Criterion Index
+        category:
+          type: string
+          enum:
+          - skill
+          - experience
+          title: Category
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+        status:
+          $ref: '#/components/schemas/CriterionStatus'
+        supporting_evidence:
+          items:
+            $ref: '#/components/schemas/CandidateEvidence'
+          type: array
+          title: Supporting Evidence
+        missing_evidence:
+          items:
+            $ref: '#/components/schemas/MissingEvidenceCode'
+          type: array
+          title: Missing Evidence
+        conflicting_evidence:
+          items:
+            $ref: '#/components/schemas/CandidateEvidence'
+          type: array
+          title: Conflicting Evidence
+        job_evidence:
+          items:
+            $ref: '#/components/schemas/RequirementEvidence'
+          type: array
+          title: Job Evidence
+      additionalProperties: false
+      type: object
+      required:
+      - criterion_index
+      - category
+      - provenance
+      - status
+      title: CriterionAssessment
+    CriterionOutcome:
+      type: string
+      enum:
+      - compatible
+      - conflict
+      - uncertain
+      title: CriterionOutcome
+    CriterionStatus:
+      type: string
+      enum:
+      - supported
+      - gap
+      - conflict
+      - unknown
+      title: CriterionStatus
+    EligibilityAssessment:
+      properties:
+        outcome:
+          $ref: '#/components/schemas/EligibilityOutcome'
+        criteria:
+          items:
+            $ref: '#/components/schemas/EligibilityCriterionResult'
+          type: array
+          title: Criteria
+        reasons:
+          items:
+            type: string
+          type: array
+          title: Reasons
+      additionalProperties: false
+      type: object
+      required:
+      - outcome
+      - criteria
+      title: EligibilityAssessment
+    EligibilityCriterionResult:
+      properties:
+        category:
+          $ref: '#/components/schemas/RequirementCategory'
+        value:
+          anyOf:
+          - $ref: '#/components/schemas/JsonValue'
+          - type: 'null'
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+        outcome:
+          $ref: '#/components/schemas/CriterionOutcome'
+        rule:
+          type: string
+          title: Rule
+        reason:
+          type: string
+          title: Reason
+        candidate_evidence:
+          items:
+            type: string
+          type: array
+          title: Candidate Evidence
+        job_evidence:
+          items:
+            $ref: '#/components/schemas/RequirementEvidence'
+          type: array
+          title: Job Evidence
+      additionalProperties: false
+      type: object
+      required:
+      - category
+      - value
+      - provenance
+      - outcome
+      - rule
+      - reason
+      title: EligibilityCriterionResult
+    EligibilityOutcome:
+      type: string
+      enum:
+      - suitable
+      - excluded
+      - uncertain
+      title: EligibilityOutcome
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    JobRequirement:
+      properties:
+        category:
+          $ref: '#/components/schemas/RequirementCategory'
+        value:
+          anyOf:
+          - $ref: '#/components/schemas/JsonValue'
+          - type: 'null'
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+        evidence:
+          items:
+            $ref: '#/components/schemas/RequirementEvidence'
+          type: array
+          title: Evidence
+      additionalProperties: false
+      type: object
+      required:
+      - category
+      - value
+      - provenance
+      title: JobRequirement
+    JobRequirements:
+      properties:
+        criteria:
+          items:
+            $ref: '#/components/schemas/JobRequirement'
+          type: array
+          title: Criteria
+      additionalProperties: false
+      type: object
+      title: JobRequirements
+    JsonValue: {}
+    Language:
+      properties:
+        language:
+          type: string
+          minLength: 1
+          title: Language
+        proficiency:
+          $ref: '#/components/schemas/Proficiency'
+      additionalProperties: false
+      type: object
+      required:
+      - language
+      - proficiency
+      title: Language
+    ListingStatus:
+      type: string
+      enum:
+      - suitable
+      - excluded
+      - uncertain
+      title: ListingStatus
+    ListingWorkflowResult:
+      properties:
+        listing:
+          additionalProperties: true
+          type: object
+          title: Listing
+        status:
+          $ref: '#/components/schemas/ListingStatus'
+        requirements:
+          $ref: '#/components/schemas/JobRequirements'
+        eligibility:
+          $ref: '#/components/schemas/EligibilityAssessment'
+        matching:
+          anyOf:
+          - $ref: '#/components/schemas/CandidateMatchAssessment'
+          - type: 'null'
+        persisted_ref:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Persisted Ref
+        review_status:
+          anyOf:
+          - type: string
+            enum:
+            - unreviewed
+            - saved
+            - dismissed
+            - manual_review
+          - type: 'null'
+          title: Review Status
+      additionalProperties: false
+      type: object
+      required:
+      - listing
+      - status
+      - requirements
+      - eligibility
+      title: ListingWorkflowResult
+    MatchOutcome:
+      type: string
+      enum:
+      - match
+      - partial_match
+      - no_match
+      - unknown
+      title: MatchOutcome
+    MissingEvidenceCode:
+      type: string
+      enum:
+      - candidate_skill_not_listed
+      - candidate_experience_not_stated
+      - job_requirement_unknown
+      - insufficient_comparable_evidence
+      title: MissingEvidenceCode
+    PersistedListingResult:
+      properties:
+        listing:
+          additionalProperties: true
+          type: object
+          title: Listing
+        requirements:
+          items:
+            $ref: '#/components/schemas/PersistedRequirement'
+          type: array
+          title: Requirements
+        match_outcome:
+          $ref: '#/components/schemas/MatchOutcome'
+        score:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Score
+        review_status:
+          $ref: '#/components/schemas/ReviewStatus'
+        analysis_version:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Analysis Version
+      additionalProperties: false
+      type: object
+      required:
+      - listing
+      - requirements
+      - match_outcome
+      - score
+      - review_status
+      - analysis_version
+      title: PersistedListingResult
+    PersistedRequirement:
+      properties:
+        requirement_text:
+          type: string
+          title: Requirement Text
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+        provenance:
+          $ref: '#/components/schemas/Provenance'
+      additionalProperties: false
+      type: object
+      required:
+      - requirement_text
+      - category
+      - provenance
+      title: PersistedRequirement
+    PersistedSearchRun:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        query:
+          additionalProperties:
+            $ref: '#/components/schemas/JsonValue'
+          type: object
+          title: Query
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        started_at:
+          type: string
+          format: date-time
+          title: Started At
+        completed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Completed At
+        results:
+          items:
+            $ref: '#/components/schemas/PersistedListingResult'
+          type: array
+          title: Results
+        eligibility_explanations_available:
+          type: boolean
+          const: false
+          title: Eligibility Explanations Available
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - run_id
+      - query
+      - status
+      - started_at
+      - completed_at
+      - results
+      title: PersistedSearchRun
+    Proficiency:
+      type: string
+      enum:
+      - native
+      - A1
+      - A2
+      - B1
+      - B2
+      - C1
+      - C2
+      title: Proficiency
+    Profile:
+      properties:
+        skills:
+          items:
+            type: string
+            minLength: 1
+          type: array
+          title: Skills
+        experience_years:
+          type: number
+          title: Experience Years
+        languages:
+          items:
+            $ref: '#/components/schemas/Language'
+          type: array
+          title: Languages
+        preferred_locations:
+          items:
+            type: string
+            minLength: 1
+          type: array
+          title: Preferred Locations
+        work_arrangement:
+          $ref: '#/components/schemas/WorkArrangement'
+      additionalProperties: false
+      type: object
+      required:
+      - skills
+      - experience_years
+      - languages
+      - preferred_locations
+      - work_arrangement
+      title: Profile
+    Provenance:
+      type: string
+      enum:
+      - explicit
+      - inferred
+      - unknown
+      title: Provenance
+    RequirementCategory:
+      type: string
+      enum:
+      - role
+      - location
+      - seniority
+      - skill
+      - experience
+      - language
+      - work_arrangement
+      - other
+      title: RequirementCategory
+    RequirementEvidence:
+      properties:
+        text:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Text
+        source_reference:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+          title: Source Reference
+      additionalProperties: false
+      type: object
+      title: RequirementEvidence
+    ReviewDecisionRequest:
+      properties:
+        source:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Source
+        source_listing_id:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Source Listing Id
+        status:
+          type: string
+          enum:
+          - saved
+          - dismissed
+          - manual_review
+          title: Status
+      additionalProperties: false
+      type: object
+      required:
+      - source
+      - source_listing_id
+      - status
+      title: ReviewDecisionRequest
+    ReviewDecisionResponse:
+      properties:
+        source:
+          type: string
+          title: Source
+        source_listing_id:
+          type: string
+          title: Source Listing Id
+        status:
+          $ref: '#/components/schemas/ReviewStatus'
+      type: object
+      required:
+      - source
+      - source_listing_id
+      - status
+      title: ReviewDecisionResponse
+    ReviewStatus:
+      type: string
+      enum:
+      - unreviewed
+      - saved
+      - dismissed
+      - manual_review
+      title: ReviewStatus
+    RunStatus:
+      type: string
+      enum:
+      - pending
+      - running
+      - completed
+      - failed
+      title: RunStatus
+    SearchRunResponse:
+      properties:
+        run_id:
+          type: string
+          title: Run Id
+        status:
+          $ref: '#/components/schemas/RunStatus'
+        results:
+          items:
+            $ref: '#/components/schemas/ListingWorkflowResult'
+          type: array
+          title: Results
+        failure_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Reason
+      type: object
+      required:
+      - run_id
+      - status
+      - results
+      title: SearchRunResponse
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    WorkArrangement:
+      type: string
+      enum:
+      - remote
+      - hybrid
+      - on_site
+      - any
+      title: WorkArrangement
+    SearchQuery:
+      type: object
+      required:
+      - keywords
+      properties:
+        keywords:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            minLength: 1
+          description: Required search terms. Matching is performed locally.
+        region:
+          type: string
+          description: Optional location text; matching is performed locally.
+      additionalProperties: true
+      example:
+        keywords:
+        - software engineer
+        region: Amsterdam
+    SearchRunRequest:
+      type: object
+      required:
+      - query
+      properties:
+        query:
+          $ref: '#/components/schemas/SearchQuery'
+      additionalProperties: false
+    HealthResponse:
+      type: object
+      required:
+      - status
+      properties:
+        status:
+          type: string
+          enum:
+          - healthy
+    ErrorResponse:
+      type: object
+      required:
+      - detail
+      properties:
+        detail:
+          oneOf:
+          - type: string
+          - type: array
+            items:
+              type: object
+              additionalProperties: true
+servers:
+- url: http://localhost:8000
+  description: Local development API

@@ -4,6 +4,14 @@ Minimal backend and frontend scaffold. The application will help a job seeker
 find listings and review explainable recommendations; it will not apply to jobs
 or contact employers automatically.
 
+## Repository layout
+
+- `frontend/` — React/Vite application and frontend tests.
+- `backend/` — FastAPI application, migrations, and backend tests.
+- `docs/` — project documentation, including backend-specific notes under `docs/backend/`.
+- `AGENTS.md` — coding-agent instructions.
+- `openapi.yaml` — the frontend/backend API agreement.
+
 ## Continuous integration
 
 GitHub Actions runs on pull requests targeting `main` and on pushes to `main`.
@@ -49,6 +57,8 @@ npm run build --prefix frontend
 To start the frontend development server, run `npm run dev --prefix frontend`.
 
 ## Backend API
+
+[`openapi.yaml`](openapi.yaml) is the API agreement between the React frontend and FastAPI backend. It describes the profile, health, search-run, and review-decision endpoints. Update it when changing an API route or the frontend service layer. FastAPI's interactive local documentation is available at `http://localhost:8000/docs` while the backend is running.
 
 From the repository root, create a local settings file once, then start the API:
 
@@ -138,7 +148,7 @@ Keep database backups private; `db-backup.sql` is ignored by Git.
 
 ## Database schema migrations
 
-The initial PostgreSQL schema is documented in [`_docs/database-schema.md`](_docs/database-schema.md) and managed with Alembic revisions under `backend/migrations/`. The migration command reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` from the root `.env` file. Create that file from `.env.example` and set a local password before applying a migration.
+The initial PostgreSQL schema is documented in [`docs/database-schema.md`](docs/database-schema.md) and managed with Alembic revisions under `backend/migrations/`. The migration command reads `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` from the root `.env` file. Create that file from `.env.example` and set a local password before applying a migration.
 
 Apply all pending revisions with:
 
@@ -160,7 +170,7 @@ The test checks the database name before migration or data changes, runs Alembic
 
 ## Job-description analysis
 
-The backend `JobAnalysisService` extracts requirements into the validated schema described in [`_docs/job-requirements-schema.md`](_docs/job-requirements-schema.md). Set `OPENAI_API_KEY` and `OPENAI_MODEL` in `backend/.env`; the example file leaves the key blank and the model unset. The service does not include candidate profile fields in its prompt. It limits input to 20,000 characters, each model request to 30 seconds and 2,048 output tokens, and the analysis to at most two total calls. See [`backend/docs/job-analysis.md`](backend/docs/job-analysis.md) for evidence validation and safe failure behavior. Tests use a fake model and do not require API credentials.
+The backend `JobAnalysisService` extracts requirements into the validated schema described in [`docs/job-requirements-schema.md`](docs/job-requirements-schema.md). Set `OPENAI_API_KEY` and `OPENAI_MODEL` in `backend/.env`; the example file leaves the key blank and the model unset. The service does not include candidate profile fields in its prompt. It limits input to 20,000 characters, each model request to 30 seconds and 2,048 output tokens, and the analysis to at most two total calls. See [`docs/backend/job-analysis.md`](docs/backend/job-analysis.md) for evidence validation and safe failure behavior. Tests use a fake model and do not require API credentials.
 
 ## Frontend API configuration
 

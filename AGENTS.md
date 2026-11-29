@@ -12,24 +12,26 @@ Build a personal job-search assistant that finds permitted job listings, extract
 - Local orchestration: Docker Compose.
 - Planned CI and telemetry: GitHub Actions and OpenTelemetry.
 
-The versions are compatibility baselines. See the [architecture notes](_docs/outdated/architecture.md) for the detailed rationale and update them when a verified compatibility change is made.
+The versions are compatibility baselines. See the [architecture notes](docs/outdated/architecture.md) for the detailed rationale and update them when a verified compatibility change is made.
 
 ## Repository layout
 
 - `backend/` — Python API, application code, and backend tests in `backend/tests/`.
 - `frontend/` — React and TypeScript application; frontend tests live alongside source files in `frontend/src/`.
-- `_docs/` — current process and team instructions, including the [task template](_docs/task-template.md).
-- `_docs/team/` — role-specific instructions for the [PM](_docs/team/pm.md) and [Software Engineer](_docs/team/software-engineer.md).
-- `_docs/outdated/` — archived planning, task, and architecture documents; use current GitHub issue descriptions for active task acceptance criteria.
+- `docs/` — supporting project documentation, process, schemas, and course evidence.
+- `docs/backend/` — backend-specific behavior and runbooks.
+- `docs/team/` — role-specific instructions for the [PM](docs/team/pm.md) and [Software Engineer](docs/team/software-engineer.md).
+- `docs/outdated/` — archived planning, task, and architecture documents; use current GitHub issue descriptions for active task acceptance criteria.
+- `openapi.yaml` — frontend/backend API agreement, kept aligned with FastAPI routes and frontend service calls.
 
 ## Task workflow
 
 - Work on one GitHub issue at a time. The [issue tracker](https://github.com/CarlosKim94/job_search_agent/issues) is the active task tracker and build order; choose the next open issue in that order.
-- The PM grooms the issue using the four sections in `_docs/task-template.md` before implementation.
+- The PM grooms the issue using the four sections in `docs/task-template.md` before implementation.
 - Read the issue and relevant current documentation before changing files. Do not change the issue's acceptance criteria while implementing it.
 - If an acceptance criterion is wrong, impossible, or conflicts with another, comment on the issue and wait for it to be clarified.
 - Keep the issue open. Commit the work regularly and leave an issue comment describing the implementation and verification.
-- Follow the detailed [process instructions](_docs/process.md) and role guidance under `_docs/team/`.
+- Follow the detailed [process instructions](docs/process.md) and role guidance under `docs/team/`.
 
 ## Setup and verification
 
@@ -50,6 +52,7 @@ npm run build --prefix frontend
 - Add Python dependencies to `backend/pyproject.toml` and frontend dependencies to `frontend/package.json`. Ask the product owner before adding a dependency.
 - Keep deterministic rules in application code. Preserve explicit, inferred, and unknown provenance for job requirements; do not turn missing information into an assumed fact.
 - Preserve job-source attribution and original links, and follow the source's terms and rate limits. Do not scrape restricted sources.
+- Keep the root `openapi.yaml` aligned with backend routes and frontend service calls; update it when either side of the API contract changes.
 - Keep changes focused on the current issue and its named files and constraints.
 
 ## Privacy and product safety
@@ -62,8 +65,8 @@ npm run build --prefix frontend
 
 ## Roles and handoffs
 
-- **PM:** Grooms a task before implementation, makes acceptance criteria observable, considers edge cases, and links follow-up issues for moved scope. See [`_docs/team/pm.md`](_docs/team/pm.md).
-- **Software Engineer:** Implements one groomed task without changing its acceptance criteria, stays within its constraints, writes tests, commits regularly, leaves the issue open, and comments with the implementation summary. If criteria are wrong, impossible, or contradictory, comment on the issue. See [`_docs/team/software-engineer.md`](_docs/team/software-engineer.md).
+- **PM:** Grooms a task before implementation, makes acceptance criteria observable, considers edge cases, and links follow-up issues for moved scope. See [`docs/team/pm.md`](docs/team/pm.md).
+- **Software Engineer:** Implements one groomed task without changing its acceptance criteria, stays within its constraints, writes tests, commits regularly, leaves the issue open, and comments with the implementation summary. If criteria are wrong, impossible, or contradictory, comment on the issue. See [`docs/team/software-engineer.md`](docs/team/software-engineer.md).
 - **QA:** Independently checks every acceptance criterion and relevant edge case, runs the complete backend and frontend test suites and production build, and reports pass/fail evidence on the issue. QA reports gaps for correction and does not silently waive a failed criterion.
 
-The handoff is PM to Software Engineer with a groomed issue; Software Engineer to QA with the commit and verification summary; QA to PM with independent results. The PM checks scope and criteria coverage, then presents the reviewable result to the product owner. The engineer leaves the issue open; the orchestrator closes it only after QA reports PASS, following [`_docs/process.md`](_docs/process.md).
+The handoff is PM to Software Engineer with a groomed issue; Software Engineer to QA with the commit and verification summary; QA to PM with independent results. The PM checks scope and criteria coverage, then presents the reviewable result to the product owner. The engineer leaves the issue open; the orchestrator closes it only after QA reports PASS, following [`docs/process.md`](docs/process.md).
