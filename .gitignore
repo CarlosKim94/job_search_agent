@@ -21,3 +21,5 @@ frontend/.env.*
 /.env.*
 !/.env.example
 /db-backup.sql
+/job_search_agent.db
+/backend/*.db

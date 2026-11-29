@@ -1,11 +1,23 @@
 # Search-run persistence
 
-`PostgresSearchRunRepository` stores manual runs using the schema from #8, the public UUID added by migration `0003_search_run_identifier`, and the run-to-analysis snapshot association added by `0004_run_analysis_snapshot`. Neither migration adds eligibility, reason, or evidence fields. Each lifecycle transition and each listing save has its own transaction. `RunScopedPersistenceAdapter` binds the API run UUID to the workflow's `save(result)` port; each saved listing, analysis, assessment, review decision, and run association commits atomically.
+Search runs and review decisions are stored by `SQLAlchemyStore` in
+`backend/app/store.py`. The store uses the shared engine configured by
+`DATABASE_URL` and portable ORM models in `backend/app/db_models.py`.
 
-Requirement values are serialized into `job_requirements.requirement_text` with their category and provenance. The workflow and repository reject values containing the normalized transient source description, including inside nested JSON values, or whose serialized representation exceeds 120 characters. Evidence excerpts and deterministic eligibility outcomes/reasons are not durable because #8 has no fields for them. The workflow's `excluded` and eligibility-`uncertain` results remain available in the synchronous workflow/API response, but neither is added to a durable run/listing association; they are never mapped to `suitable` or a semantic match outcome. `get_run` returns only schema-representable results and sets `eligibility_explanations_available` to `false` so callers know eligibility details are absent after restart. Safe failure codes are returned synchronously but cannot be stored in the current `search_runs` table.
+`POST /search-runs` matches the requested keywords and region against the
+seeded synthetic examples. It stores the query, full response results, and a
+persisted summary. `GET /search-runs/{run_id}` reloads that summary and reflects
+the latest review state. `PUT /review-decisions` updates the current decision
+for a seeded listing. Profile state is stored separately in the candidate
+profile row.
 
-For idempotency, the repository locks a canonical source listing while it resolves the latest analysis. An unchanged ordered set of requirement values/categories/provenance reuses its analysis version and assessment; changed requirements create a new analysis version. A run/listing association and the current review decision are upserted without creating duplicates. Existing `first_seen_at` is preserved while `last_seen_at` advances.
+Eligibility explanations are returned only in the immediate search response;
+the stored summary sets `eligibility_explanations_available` to `false` per the
+owner decision for issue #18. Current seeded listings contain no real posting
+URL, job description, or requirements and are never presented as assessed real
+vacancies.
 
-Each `search_run_listings.analysis_id` pins the run to the analysis and assessment saved for that result. A later reanalysis creates a new version for later runs without changing what an older run retrieves. The repository returns no job description, source reference, eligibility explanation, or evidence text.
-
-PostgreSQL integration tests are disabled by default. To enable them, set `RUN_SEARCH_RUN_DB_TESTS=1`, configure `POSTGRES_DB` to an explicitly disposable database name ending in `_test`, and set its connection credentials. The suite migrates that database and deletes rows from the search-run tables between tests; it never drops a database or table.
+SQLite is the supported runtime. The store uses SQLAlchemy sessions and
+database-neutral JSON, string, boolean, and datetime columns. To add another
+dialect, configure its driver and connection URL and verify it against the
+portable models before using it.

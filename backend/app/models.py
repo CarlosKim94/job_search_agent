@@ -1,12 +1,53 @@
 """HTTP models shared by the local API routers."""
 
-from typing import Annotated, Literal
+from datetime import datetime
+from enum import StrEnum
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from backend.app.candidate_matching import MatchOutcome
+from backend.app.job_requirements import Provenance
 from backend.app.profile_models import Profile
-from backend.app.search_run_repository import PersistedSearchRun
 from backend.app.search_workflow import ListingWorkflowResult, RunStatus
+
+
+class ReviewStatus(StrEnum):
+    unreviewed = "unreviewed"
+    saved = "saved"
+    dismissed = "dismissed"
+    manual_review = "manual_review"
+
+
+class PersistedRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    requirement_text: str
+    category: str | None
+    provenance: Provenance
+
+
+class PersistedListingResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    listing: dict[str, Any]
+    requirements: list[PersistedRequirement]
+    match_outcome: MatchOutcome
+    score: float | None
+    review_status: ReviewStatus
+    analysis_version: int | None
+
+
+class PersistedSearchRun(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    query: dict[str, JsonValue]
+    status: RunStatus
+    started_at: datetime
+    completed_at: datetime | None
+    results: list[PersistedListingResult]
+    eligibility_explanations_available: Literal[False] = False
 
 
 class SearchQuery(BaseModel):
@@ -43,4 +84,15 @@ class ReviewDecisionResponse(BaseModel):
     status: Literal["unreviewed", "saved", "dismissed", "manual_review"]
 
 
-__all__ = ["Profile", "PersistedSearchRun", "RunStatus", "SearchQuery", "SearchRunRequest", "SearchRunResponse", "ReviewDecisionRequest", "ReviewDecisionResponse"]
+__all__ = [
+    "Profile",
+    "PersistedListingResult",
+    "PersistedRequirement",
+    "PersistedSearchRun",
+    "ReviewStatus",
+    "SearchQuery",
+    "SearchRunRequest",
+    "SearchRunResponse",
+    "ReviewDecisionRequest",
+    "ReviewDecisionResponse",
+]

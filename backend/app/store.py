@@ -1,132 +1,210 @@
-"""Process-local store and clearly labeled synthetic demo listings."""
+"""SQLAlchemy-backed application store with clearly labeled demo listings."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from threading import Lock
 from uuid import uuid4
 
+from sqlalchemy import select
+
+from backend.app.database import Database
+from backend.app.db_models import Base, CandidateProfileRow, DemoListingRow, SearchRunRow
 from backend.app.eligibility import EligibilityAssessment, EligibilityOutcome
 from backend.app.job_requirements import JobRequirements
 from backend.app.profile_models import Profile
-from backend.app.search_run_repository import (
+from backend.app.models import (
     PersistedListingResult,
     PersistedSearchRun,
     ReviewStatus,
 )
 from backend.app.search_workflow import ListingStatus, ListingWorkflowResult, RunStatus
 
+PROFILE_KEY = "candidate"
+DEMO_LISTINGS = (
+    {
+        "source": "Synthetic demo data",
+        "source_listing_id": "demo-software-engineer-nl",
+        "title": "Sample listing: Software Engineer",
+        "company_name": "Example company (fictional)",
+        "location": "Amsterdam, Netherlands",
+        "original_url": None,
+        "sample_data": True,
+    },
+    {
+        "source": "Synthetic demo data",
+        "source_listing_id": "demo-data-engineer-de",
+        "title": "Sample listing: Data Engineer",
+        "company_name": "Example company (fictional)",
+        "location": "Berlin, Germany",
+        "original_url": None,
+        "sample_data": True,
+    },
+)
 
-class InMemoryStore:
-    """Volatile store. Data is reset whenever the backend process restarts."""
 
-    def __init__(self) -> None:
-        self.profile: Profile | None = None
-        self.runs: dict[str, PersistedSearchRun] = {}
-        self._results: dict[str, list[ListingWorkflowResult]] = {}
-        self.review_statuses: dict[tuple[str, str], ReviewStatus] = {}
-        self.demo_listings = [
-            {
-                "source": "Synthetic demo data",
-                "source_listing_id": "demo-software-engineer-nl",
-                "title": "Sample listing: Software Engineer",
-                "company_name": "Example company (fictional)",
-                "location": "Amsterdam, Netherlands",
-                "original_url": None,
-                "sample_data": True,
-            },
-            {
-                "source": "Synthetic demo data",
-                "source_listing_id": "demo-data-engineer-de",
-                "title": "Sample listing: Data Engineer",
-                "company_name": "Example company (fictional)",
-                "location": "Berlin, Germany",
-                "original_url": None,
-                "sample_data": True,
-            },
-        ]
+class SQLAlchemyStore:
+    """Persist profile, search-run, listing, and review state via SQLAlchemy."""
+
+    def __init__(self, database: Database | None = None) -> None:
+        self.database = database or Database()
+        self._initialized = False
+        self._initialize_lock = Lock()
+
+    def initialize(self) -> None:
+        if self._initialized:
+            return
+        with self._initialize_lock:
+            if self._initialized:
+                return
+            Base.metadata.create_all(self.database.engine)
+            with self.database.sessions.begin() as session:
+                for listing in DEMO_LISTINGS:
+                    existing = session.get(DemoListingRow, listing["source_listing_id"])
+                    if existing is None:
+                        session.add(
+                            DemoListingRow(
+                                listing_id=listing["source_listing_id"],
+                                source=listing["source"],
+                                payload=dict(listing),
+                                review_status=ReviewStatus.unreviewed.value,
+                            )
+                        )
+            self._initialized = True
+
+    def get_profile(self) -> Profile | None:
+        self.initialize()
+        with self.database.sessions() as session:
+            row = session.get(CandidateProfileRow, PROFILE_KEY)
+            return Profile.model_validate(row.payload) if row else None
 
     def save_profile(self, profile: Profile) -> Profile:
-        self.profile = profile
-        return profile
+        self.initialize()
+        validated = Profile.model_validate(profile.model_dump(mode="python"))
+        with self.database.sessions.begin() as session:
+            row = session.get(CandidateProfileRow, PROFILE_KEY)
+            if row is None:
+                row = CandidateProfileRow(profile_key=PROFILE_KEY, payload={})
+                session.add(row)
+            row.payload = validated.model_dump(mode="json")
+        return validated
 
     def create_search_run(self, keywords: list[str], region: str) -> PersistedSearchRun:
+        self.initialize()
         terms = [term.casefold() for term in keywords]
-        location = region.casefold().strip()
-        selected = [
-            item for item in self.demo_listings
-            if all(term in f"{item['title']} {item['location']}".casefold() for term in terms)
-            and (not location or location in str(item["location"]).casefold())
-        ]
-        results = [
-            ListingWorkflowResult(
-                listing=item,
-                status=ListingStatus.uncertain,
-                requirements=JobRequirements(criteria=[]),
-                eligibility=EligibilityAssessment(
-                    outcome=EligibilityOutcome.uncertain,
-                    criteria=[],
-                    reasons=["Synthetic demo data only; no real vacancy or requirements were assessed."],
-                ),
-                matching=None,
-                review_status="unreviewed",
-            )
-            for item in selected
-        ]
+        normalized_region = region.casefold().strip()
         run_id = str(uuid4())
         now = datetime.now(timezone.utc)
-        run = PersistedSearchRun(
-            run_id=run_id,
-            query={"keywords": keywords, "region": region},
-            status=RunStatus.completed,
-            started_at=now,
-            completed_at=now,
-            results=[
+        with self.database.sessions.begin() as session:
+            listings = list(session.scalars(select(DemoListingRow).order_by(DemoListingRow.listing_id)))
+            selected = [
+                listing
+                for listing in listings
+                if all(
+                    term in f"{listing.payload['title']} {listing.payload['location']}".casefold()
+                    for term in terms
+                )
+                and (
+                    not normalized_region
+                    or normalized_region in str(listing.payload["location"]).casefold()
+                )
+            ]
+            response_results = [
+                ListingWorkflowResult(
+                    listing=dict(listing.payload),
+                    status=ListingStatus.uncertain,
+                    requirements=JobRequirements(criteria=[]),
+                    eligibility=EligibilityAssessment(
+                        outcome=EligibilityOutcome.uncertain,
+                        criteria=[],
+                        reasons=["Synthetic demo data only; no real vacancy or requirements were assessed."],
+                    ),
+                    matching=None,
+                    persisted_ref=f"{run_id}:{listing.listing_id}",
+                    review_status=listing.review_status,
+                )
+                for listing in selected
+            ]
+            persisted_results = [
                 PersistedListingResult(
-                    listing=item,
+                    listing=dict(listing.payload),
                     requirements=[],
                     match_outcome="unknown",
                     score=None,
-                    review_status=ReviewStatus.unreviewed,
+                    review_status=ReviewStatus(listing.review_status),
                     analysis_version=None,
                 )
-                for item in selected
-            ],
-            eligibility_explanations_available=False,
-        )
-        self.runs[run_id] = run
-        self._results[run_id] = results
-        for item in selected:
-            self.review_statuses.setdefault(
-                (item["source"], item["source_listing_id"]), ReviewStatus.unreviewed
+                for listing in selected
+            ]
+            run = PersistedSearchRun(
+                run_id=run_id,
+                query={"keywords": keywords, "region": region},
+                status=RunStatus.completed,
+                started_at=now,
+                completed_at=now,
+                results=persisted_results,
+                eligibility_explanations_available=False,
+            )
+            session.add(
+                SearchRunRow(
+                    run_id=run_id,
+                    query={"keywords": keywords, "region": region},
+                    status=RunStatus.completed.value,
+                    started_at=now,
+                    completed_at=now,
+                    response_results=[item.model_dump(mode="json") for item in response_results],
+                    persisted_results=[item.model_dump(mode="json") for item in persisted_results],
+                    eligibility_explanations_available=False,
+                )
             )
         return run
 
     def get_run(self, run_id: str) -> PersistedSearchRun | None:
-        run = self.runs.get(run_id)
-        if run is None:
-            return None
-        refreshed = [
-            result.model_copy(
-                update={
-                    "review_status": self.review_statuses.get(
-                        (str(result.listing.get("source")), str(result.listing.get("source_listing_id"))),
-                        result.review_status,
+        self.initialize()
+        with self.database.sessions() as session:
+            row = session.get(SearchRunRow, run_id)
+            if row is None:
+                return None
+            results = []
+            for stored in row.persisted_results:
+                result = PersistedListingResult.model_validate(stored)
+                listing_id = str(result.listing.get("source_listing_id", ""))
+                listing_row = session.get(DemoListingRow, listing_id)
+                if listing_row is not None:
+                    result = result.model_copy(
+                        update={"review_status": ReviewStatus(listing_row.review_status)}
                     )
-                }
+                results.append(result)
+            return PersistedSearchRun(
+                run_id=row.run_id,
+                query=row.query,
+                status=RunStatus(row.status),
+                started_at=row.started_at,
+                completed_at=row.completed_at,
+                results=results,
+                eligibility_explanations_available=row.eligibility_explanations_available,
             )
-            for result in run.results
-        ]
-        return run.model_copy(update={"results": refreshed})
 
-    def get_demo_results(self, run_id: str) -> list[ListingWorkflowResult] | None:
-        return self._results.get(run_id)
+    def get_results(self, run_id: str) -> list[ListingWorkflowResult] | None:
+        self.initialize()
+        with self.database.sessions() as session:
+            row = session.get(SearchRunRow, run_id)
+            if row is None:
+                return None
+            return [ListingWorkflowResult.model_validate(item) for item in row.response_results]
 
-    def decide(self, source: str, listing_id: str, status: str) -> ReviewStatus | None:
-        key = (source, listing_id)
-        if key not in self.review_statuses:
-            return None
-        self.review_statuses[key] = ReviewStatus(status)
-        return self.review_statuses[key]
+    def update_review(self, source: str, listing_id: str, status: str) -> ReviewStatus | None:
+        self.initialize()
+        with self.database.sessions.begin() as session:
+            row = session.get(DemoListingRow, listing_id)
+            if row is None or row.source != source:
+                return None
+            row.review_status = ReviewStatus(status).value
+            return ReviewStatus(row.review_status)
 
 
-store = InMemoryStore()
+store = SQLAlchemyStore()
+
+
+def get_store() -> SQLAlchemyStore:
+    return store

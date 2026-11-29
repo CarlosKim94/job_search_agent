@@ -1,17 +1,27 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.store import store
+from backend.app.database import Database
+from backend.app.store import SQLAlchemyStore, get_store
 
 
 class SearchRunsApiTest(unittest.TestCase):
     def setUp(self):
-        store.runs.clear()
-        store._results.clear()
-        store.review_statuses.clear()
+        self.tempdir = TemporaryDirectory()
+        database = Database(f"sqlite:///{Path(self.tempdir.name) / 'search.db'}")
+        self.store = SQLAlchemyStore(database)
+        self.store.initialize()
+        app.dependency_overrides[get_store] = lambda: self.store
         self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        self.store.database.dispose()
+        self.tempdir.cleanup()
 
     def test_search_run_returns_seeded_sample_results(self):
         response = self.client.post("/search-runs", json={"query": {"keywords": ["Engineer"], "region": "Netherlands"}})

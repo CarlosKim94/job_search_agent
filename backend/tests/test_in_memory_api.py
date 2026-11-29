@@ -1,20 +1,29 @@
-"""Contract tests for the local in-memory API implementation."""
+"""Contract tests for the local SQLAlchemy-backed API implementation."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from fastapi.testclient import TestClient
 
+from backend.app.database import Database
 from backend.app.main import app
-from backend.app.store import store
+from backend.app.store import SQLAlchemyStore, get_store
 
 
 class InMemoryApiTest(unittest.TestCase):
     def setUp(self):
-        store.profile = None
-        store.runs.clear()
-        store._results.clear()
-        store.review_statuses.clear()
+        self.tempdir = TemporaryDirectory()
+        database = Database(f"sqlite:///{Path(self.tempdir.name) / 'api.db'}")
+        self.store = SQLAlchemyStore(database)
+        self.store.initialize()
+        app.dependency_overrides[get_store] = lambda: self.store
         self.client = TestClient(app)
+
+    def tearDown(self):
+        app.dependency_overrides.clear()
+        self.store.database.dispose()
+        self.tempdir.cleanup()
 
     def test_health_and_profile_round_trip(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "healthy"})

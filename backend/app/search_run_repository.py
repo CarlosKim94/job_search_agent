@@ -5,11 +5,10 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime, timezone
-from enum import StrEnum
-from typing import Any, Literal, Mapping
+from typing import Any, Mapping
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import JsonValue
 from sqlalchemy import case, func, select, update
 from sqlalchemy import create_engine
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -18,6 +17,12 @@ from sqlalchemy.engine import URL
 from backend.app.candidate_matching import MatchOutcome
 from backend.app.job_requirements import Provenance
 from backend.app.search_workflow import ListingStatus, ListingWorkflowResult, RunStatus
+from backend.app.models import (
+    PersistedListingResult,
+    PersistedRequirement,
+    PersistedSearchRun,
+    ReviewStatus,
+)
 from backend.app.search_run_tables import (
     job_analyses,
     job_listings,
@@ -41,45 +46,7 @@ class InvalidRunTransitionError(ValueError):
     """The run cannot make the requested lifecycle transition."""
 
 
-class ReviewStatus(StrEnum):
-    unreviewed = "unreviewed"
-    saved = "saved"
-    dismissed = "dismissed"
-    manual_review = "manual_review"
-
-
 MAX_PERSISTED_REQUIREMENT_VALUE_LENGTH = 120
-
-
-class PersistedRequirement(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    requirement_text: str
-    category: str | None
-    provenance: Provenance
-
-
-class PersistedListingResult(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    listing: dict[str, Any]
-    requirements: list[PersistedRequirement]
-    match_outcome: MatchOutcome
-    score: float | None
-    review_status: ReviewStatus
-    analysis_version: int | None
-
-
-class PersistedSearchRun(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    run_id: str
-    query: dict[str, JsonValue]
-    status: RunStatus
-    started_at: datetime
-    completed_at: datetime | None
-    results: list[PersistedListingResult]
-    eligibility_explanations_available: Literal[False] = False
 
 
 class PostgresSearchRunRepository:

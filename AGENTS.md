@@ -8,11 +8,11 @@ Build a personal job-search assistant that finds permitted job listings, extract
 
 - Backend: Python 3.13, FastAPI, LangChain, and LangGraph.
 - Frontend: React 19, TypeScript, and Vite.
-- Data: PostgreSQL 18.
-- Local orchestration: Docker Compose.
+- Data: SQLite through SQLAlchemy, configured with `DATABASE_URL`.
+- Local orchestration: Makefile; Docker Compose is optional and uses SQLite.
 - Planned CI and telemetry: GitHub Actions and OpenTelemetry.
 
-The versions are compatibility baselines. See the [architecture notes](docs/outdated/architecture.md) for the detailed rationale and update them when a verified compatibility change is made.
+Keep persistence operations and column types database-agnostic through SQLAlchemy. SQLite is the current supported runtime; add and document a dialect and driver before relying on another database. See the [architecture notes](docs/outdated/architecture.md) for historical design context.
 
 ## Repository layout
 

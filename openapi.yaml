@@ -7,8 +7,8 @@ info:
     GET/PUT /profile, POST /search-runs, GET /search-runs/{run_id}, and PUT
     /review-decisions. None of these endpoints requires authentication. The
     backend is intended for local use; no public deployment is configured. The
-    current backend stores data in process memory and includes synthetic sample
-    listings for local UI development. All state resets when it restarts.
+    current backend stores profile, search-run, and review state in the configured
+    database and includes synthetic sample listings for local UI development.
 security: []
 paths:
   /health:
@@ -28,7 +28,7 @@ paths:
     get:
       summary: Get candidate profile
       operationId: get_profile_profile_get
-      description: Returns the saved profile, if one exists. Profile state is held in process memory. No authentication required.
+      description: Returns the saved profile, if one exists. Profile data is stored in the configured database. No authentication required.
       security: []
       responses:
         '200':
@@ -46,7 +46,7 @@ paths:
     put:
       summary: Save candidate profile
       operationId: put_profile_profile_put
-      description: Replaces the saved candidate profile in process memory. No authentication required.
+      description: Replaces the saved candidate profile in the configured database. No authentication required.
       security: []
       requestBody:
         content:
@@ -71,7 +71,7 @@ paths:
     put:
       summary: Save a listing review decision
       operationId: update_review_decision_review_decisions_put
-      description: Updates the review status for a seeded listing in process memory. No authentication required.
+      description: Updates the review status for a seeded listing in the configured database. No authentication required.
       security: []
       requestBody:
         content:
@@ -102,7 +102,7 @@ paths:
     get:
       summary: Retrieve a persisted search run
       operationId: get_search_run_search_runs__run_id__get
-      description: Returns saved results for a search run held in process memory. No authentication required.
+      description: Returns saved results for a search run held in the configured database. No authentication required.
       security: []
       parameters:
       - name: run_id
